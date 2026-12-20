@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Human figure — Round 1: line work &amp; proportions</title>
+<style>
+  :root{--bg:#f2f0eb;--ink:#1d1d1f;--mute:#585860;--card:#fff;--line:#d8d4ca;--accent:#2b55d6;--stage:#ebe8e1}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding-bottom:96px}
+  header,section{max-width:1180px;margin:0 auto;padding:0 24px}
+  header{padding-top:36px}
+  h1{font-size:28px;margin:0 0 6px;letter-spacing:-.01em}
+  h2{font-size:20px;margin:44px 0 4px}
+  p{margin:0 0 10px;color:var(--mute);max-width:70ch}
+  .tag{display:inline-block;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(228px,1fr));gap:16px;margin-top:16px}
+  .card{all:unset;box-sizing:border-box;cursor:pointer;background:var(--card);border:2px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px;position:relative}
+  .card:hover{border-color:#a9a79f}
+  .card:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  .card[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
+  .stage{background:var(--stage);border-radius:9px;display:flex;justify-content:center;align-items:flex-end;padding:8px 0 0}
+  .stage svg{display:block}
+  .badge{position:absolute;top:10px;left:10px;background:var(--ink);color:#fff;font-weight:700;font-size:12px;border-radius:6px;padding:2px 7px}
+  .check{position:absolute;top:10px;right:10px;width:24px;height:24px;border-radius:50%;border:2px solid #9a988f;background:#fff;color:#fff;display:grid;place-items:center;font-size:15px;font-weight:700}
+  .card[aria-pressed="true"] .check{background:var(--accent);border-color:var(--accent)}
+  .card[aria-pressed="true"] .check::after{content:"✓"}
+  .name{font-weight:700;font-size:16px}
+  .desc{color:var(--mute);font-size:14px}
+  .note{color:#3d3d44;font-size:13px;border-top:1px solid var(--line);padding-top:7px}
+  .note b{font-weight:700}
+  .bar{position:fixed;left:0;right:0;bottom:0;background:#1d1d1f;color:#fff;padding:14px 24px;display:flex;gap:16px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+  .bar strong{font-weight:700}
+  .bar span{color:#d6d6da}
+  .later{margin-top:40px;padding:16px 18px;background:#e7e4dc;border-radius:12px;color:#33333a}
+  .later b{color:var(--ink)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <filter id="wob" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="4" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="5" xChannelSelector="R" yChannelSelector="G"/></filter>
+    <filter id="wob2" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.05" numOctaves="2" seed="11" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="4" xChannelSelector="R" yChannelSelector="G"/></filter>
+  </defs>
+</svg>
+
+<header>
+  <span class="tag">Human figure · style walkthrough · round 1</span>
+  <h1>Line work &amp; proportions</h1>
+  <p>Click every card you like (pick as many as you want). Each card says what it is and what it would mean when we build the 3D model. Tell me your picks by ID, e.g. <b>L2, L5, P3</b>, plus anything like "L5 but thinner" or "P3 with P4's head". Everything is the same placeholder face and body on purpose, so only the thing being compared changes.</p>
+</header>
+
+<section aria-labelledby="hl">
+  <h2 id="hl">A · How the lines are drawn</h2>
+  <p>Same head and shoulders, seven ways of drawing it. Look at the silhouette, the face lines, and how the shapes separate from each other.</p>
+  <div class="grid" id="gridL"></div>
+</section>
+
+<section aria-labelledby="hp">
+  <h2 id="hp">B · Proportions</h2>
+  <p>Same height on screen; the ticks on the left count head-heights, so you can see how big the head is relative to the body. Hands, feet, shoulders, and leg length shift with each.</p>
+  <div class="grid" id="gridP"></div>
+  <div class="later"><b>Coming next, one round each:</b> face realism (flat / graphic / semi-real) · eye drawing · nose &amp; mouth · hair treatment · hands &amp; feet detail · body build &amp; gender range · skin &amp; shading (flat, cel, soft) · color palette · clothing style.</div>
+</section>
+
+<div class="bar" role="status" aria-live="polite">
+  <div><strong>Your picks:</strong> <span id="picks">none yet</span></div>
+  <span>Reply with the IDs and any tweaks.</span>
+</div>
+
+<script>
+let uid = 0;
+function esc(s){return s;}
+
+/* ---------- Line-work bust ---------- */
+function bust(o){
+  const id = ++uid;
+  const ink = '#26211f';
+  const col = {skin:'#ecc3a2', skinS:'#d5a07c', hair:'#3b2b24', shirt:'#6a8cc2', shirtS:'#5273a8'};
+  const tint = {skin:'#9c5a3e', hair:'#1b1210', shirt:'#2f4b7c', feat:'#7a3f30'};
+  const sw = (w, t) => w > 0 ? `stroke="${o.tint ? t : ink}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round"` : 'stroke="none"';
+  const T = "M18 240 C22 206 52 192 84 184 L116 184 C148 192 178 206 182 240 Z";
+  const N = "M85 140 L85 184 C92 196 108 196 115 184 L115 140 Z";
+  const H = "M100 38 C138 38 152 68 152 100 C152 128 140 156 118 166 C108 170 92 170 82 166 C60 156 48 128 48 100 C48 68 62 38 100 38 Z";
+  const HR = "M46 104 C38 56 64 26 100 26 C140 26 164 56 154 106 C150 86 140 68 120 60 C100 72 72 68 58 62 C50 78 48 92 46 104 Z";
+  const fw = o.inner;
+  const featStroke = fw > 0 ? (o.tint ? tint.feat : ink) : null;
+  let s = `<svg viewBox="0 0 200 240" width="200" height="216" role="img" aria-label="${o.label}"><defs><clipPath id="cp${id}"><path d="${H}"/></clipPath></defs>`;
+  let body = '';
+  if (o.weighted){
+    body += `<g transform="translate(5,6)" fill="${ink}" stroke="${ink}" stroke-width="1.5"><path d="${T}"/><path d="${H}"/><path d="${HR}"/></g>`;
+  }
+  body += `<path d="${T}" fill="${col.shirt}" ${sw(o.outer, tint.shirt)}/>`;
+  body += `<path d="M20 240 C24 214 44 202 70 192 C60 210 56 226 56 240Z" fill="${col.shirtS}"/>`;
+  body += `<path d="${N}" fill="${col.skin}" ${sw(o.outer, tint.skin)}/>`;
+  body += `<path d="M85 150 C94 170 108 170 115 152 L115 184 C108 196 92 196 85 184Z" fill="${col.skinS}"/>`;
+  body += `<ellipse cx="49" cy="108" rx="6" ry="11" fill="${col.skin}" ${sw(o.outer, tint.skin)}/><ellipse cx="151" cy="108" rx="6" ry="11" fill="${col.skin}" ${sw(o.outer, tint.skin)}/>`;
+  body += `<path d="${H}" fill="${col.skin}" ${sw(o.outer, tint.skin)}/>`;
+  body += `<g clip-path="url(#cp${id})"><path d="M134 40 C156 62 160 92 154 118 C150 140 138 158 118 168 C134 140 140 100 134 40Z" fill="${col.skinS}"/></g>`;
+  /* eyes */
+  [80,120].forEach(x=>{
+    body += `<ellipse cx="${x}" cy="106" rx="9" ry="5.6" fill="#fff" ${fw>0?sw(fw*0.8, tint.feat):'stroke="none"'}/>`;
+    body += `<circle cx="${x}" cy="106" r="4.3" fill="#4a3426"/><circle cx="${x}" cy="106" r="2" fill="#17110e"/><circle cx="${x+1.4}" cy="104.6" r="1" fill="#fff"/>`;
+    if (fw>0) body += `<path d="M${x-10} 105 Q${x} 96 ${x+10} 105" fill="none" stroke="${featStroke}" stroke-width="${fw*1.5}" stroke-linecap="round"/>`;
+  });
+  body += `<path d="M68 91 Q80 85 92 90" fill="none" stroke="${col.hair}" stroke-width="3.6" stroke-linecap="round"/><path d="M108 90 Q120 85 132 91" fill="none" stroke="${col.hair}" stroke-width="3.6" stroke-linecap="round"/>`;
+  body += `<path d="M100 110 Q95 126 99 130 Q104 130 106 126" fill="none" stroke="${fw>0?featStroke:col.skinS}" stroke-width="${fw>0?fw:1.8}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  body += `<path d="M88 143 Q100 152 112 143 Q100 147 88 143Z" fill="#b9594f" ${fw>0?sw(fw*0.8, tint.feat):'stroke="none"'}/>`;
+  body += `<path d="${HR}" fill="${col.hair}" ${sw(o.outer, tint.hair)}/>`;
+  body += `<path d="M120 60 C132 64 142 74 148 92" fill="none" stroke="#5a4136" stroke-width="3" stroke-linecap="round" opacity=".8"/>`;
+  if (fw>0) body += `<path d="M84 186 Q100 204 116 186" fill="none" stroke="${o.tint?tint.shirt:ink}" stroke-width="${fw}" stroke-linecap="round"/>`;
+  if (o.sketch){
+    s += `<g filter="url(#wob)">${body}</g>`;
+    s += `<g filter="url(#wob2)" transform="translate(1.5,-1.2)" fill="none" stroke="${ink}" stroke-width="1" opacity=".65" stroke-linecap="round"><path d="${T}"/><path d="${H}"/><path d="${HR}"/><path d="${N}"/></g>`;
+  } else s += body;
+  return s + '</svg>';
+}
+
+const LINES = [
+ {id:'L1', name:'No outlines', desc:'Shapes separated only by color and value, like flat vector art.', note:'<b>3D:</b> no outline pass; the model must read through shading and material contrast alone.', o:{outer:0,inner:0}},
+ {id:'L2', name:'Hairline, uniform', desc:'One thin dark line everywhere. Clean, technical, neutral.', note:'<b>3D:</b> thin screen-space edge detect; low cost, very consistent.', o:{outer:1.5,inner:1.5}},
+ {id:'L3', name:'Bold ink, two tiers', desc:'Thick silhouette, thinner interior lines. Classic toon / comic.', note:'<b>3D:</b> inverted-hull outline for the silhouette plus painted or texture lines inside.', o:{outer:6,inner:2.6}},
+ {id:'L4', name:'Weighted line', desc:'Thin on the lit side, heavier on the shadow side, like inked comics.', note:'<b>3D:</b> outline thickness driven by light direction; more shader work, very characterful.', o:{outer:1.8,inner:1.6,weighted:true}},
+ {id:'L5', name:'Colored lines', desc:'Lines are a darker version of each fill instead of black. Softer, warmer.', note:'<b>3D:</b> outline color sampled from the albedo, so skin gets brown lines, hair gets near-black.', o:{outer:3.6,inner:2,tint:true}},
+ {id:'L6', name:'Sketchy / hand-drawn', desc:'Wobbly, doubled line like a pencil or ink-pen drawing.', note:'<b>3D:</b> noise-displaced outline, ideally animated at low fps so it boils.', o:{outer:2,inner:1.6,sketch:true}},
+ {id:'L7', name:'Silhouette only', desc:'Bold outer shape, no linework inside; the face is built from shapes.', note:'<b>3D:</b> hull outline only; face features must be modeled or painted as filled shapes.', o:{outer:5,inner:0}}
+];
+
+/* ---------- Full-body proportion figure ---------- */
+function fig(p){
+  const H=380, top=12, floor=top+H, cx=90, hh=H/p.n;
+  const ink='#26211f', skin='#ecc3a2', hair='#3b2b24', shirt='#6a8cc2', pants='#4b4f5c', shoe='#2d2a2a';
+  const headW=hh*p.hw, cy=top+hh/2, rx=headW/2, ry=hh/2;
+  const shY=top+hh+hh*p.neck, sw=hh*p.sh, crY=top+H*p.cr;
+  const ww=sw/2*p.ww, hipW=sw/2*p.hip, waistY=shY+(crY-shY)*0.58;
+  const footH=Math.max(8,hh*0.14);
+  const legTop=crY-2, legBot=floor-footH*0.6;
+  const lx=hipW*0.52;
+  const armLen=hh*p.arm, ax=sw/2-p.armW/2+1, ay=shY+p.armW/2;
+  const spread=hh*0.14;
+  const handR=hh*p.hand;
+  const parts=[];
+  const line=(x1,y1,x2,y2,w,c)=>({k:'l',x1,y1,x2,y2,w,c});
+  let g='';
+  const draw=(items)=>{
+    items.forEach(it=>{ g+= it.k==='l'
+      ? `<line x1="${it.x1}" y1="${it.y1}" x2="${it.x2}" y2="${it.y2}" stroke="${ink}" stroke-width="${it.w+4}" stroke-linecap="round"/>`
+      : it.k==='p' ? `<path d="${it.d}" fill="${ink}" stroke="${ink}" stroke-width="${it.w+4}" stroke-linejoin="round"/>`
+      : `<ellipse cx="${it.cx}" cy="${it.cy}" rx="${it.rx+2}" ry="${it.ry+2}" fill="${ink}"/>`; });
+    items.forEach(it=>{ g+= it.k==='l'
+      ? `<line x1="${it.x1}" y1="${it.y1}" x2="${it.x2}" y2="${it.y2}" stroke="${it.c}" stroke-width="${it.w}" stroke-linecap="round"/>`
+      : it.k==='p' ? `<path d="${it.d}" fill="${it.c}" stroke="${it.c}" stroke-width="${it.w}" stroke-linejoin="round"/>`
+      : `<ellipse cx="${it.cx}" cy="${it.cy}" rx="${it.rx}" ry="${it.ry}" fill="${it.c}"/>`; });
+  };
+  const torso=`M${cx-sw/2+3} ${shY+3} L${cx+sw/2-3} ${shY+3} L${cx+ww} ${waistY} L${cx+hipW} ${crY-3} L${cx-hipW} ${crY-3} L${cx-ww} ${waistY} Z`;
+  const back=[ line(cx-lx,legTop,cx-lx*0.92,legBot,p.legW,pants), line(cx+lx,legTop,cx+lx*0.92,legBot,p.legW,pants),
+    {k:'e',cx:cx-lx*0.92-p.foot*0.1,cy:floor-footH/2,rx:p.foot,ry:footH/2,c:shoe}, {k:'e',cx:cx+lx*0.92+p.foot*0.1,cy:floor-footH/2,rx:p.foot,ry:footH/2,c:shoe} ];
+  draw(back);
+  const neckW=Math.max(8,headW*0.3);
+  draw([ line(cx,top+hh-4,cx,shY+2,neckW,skin), {k:'p',d:torso,w:6,c:shirt} ]);
+  const arms=[-1,1].map(sd=>[ line(cx+sd*ax,ay,cx+sd*(ax+spread),ay+armLen,p.armW,'#5a7cb3'), {k:'e',cx:cx+sd*(ax+spread),cy:ay+armLen+handR*0.6,rx:handR*0.85,ry:handR,c:skin} ]).flat();
+  draw(arms);
+  /* head */
+  g+=`<ellipse cx="${cx}" cy="${cy}" rx="${rx+2}" ry="${ry+2}" fill="${ink}"/><ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="${skin}"/>`;
+  const y0=cy-ry*0.2, x0=rx*0.98;
+  g+=`<path d="M${cx-x0} ${y0} A${rx} ${ry} 0 0 1 ${cx+x0} ${y0} Q${cx} ${y0-ry*0.5} ${cx-x0} ${y0}Z" fill="${hair}" stroke="${ink}" stroke-width="1.5"/>`;
+  const er=Math.max(1.6,hh*0.03);
+  g+=`<circle cx="${cx-rx*0.38}" cy="${cy+ry*0.12}" r="${er}" fill="${ink}"/><circle cx="${cx+rx*0.38}" cy="${cy+ry*0.12}" r="${er}" fill="${ink}"/>`;
+  g+=`<path d="M${cx-rx*0.18} ${cy+ry*0.5} Q${cx} ${cy+ry*0.58} ${cx+rx*0.18} ${cy+ry*0.5}" fill="none" stroke="${ink}" stroke-width="1.4" stroke-linecap="round"/>`;
+  /* head-height ticks */
+  let ticks='';
+  for(let i=0;i<=Math.floor(p.n+0.001);i++){ const y=top+i*hh; ticks+=`<line x1="2" y1="${y}" x2="12" y2="${y}" stroke="#7b7a80" stroke-width="1.2"/>`; }
+  ticks+=`<line x1="2" y1="${floor}" x2="12" y2="${floor}" stroke="#7b7a80" stroke-width="1.2"/>`;
+  return `<svg viewBox="0 0 180 400" width="150" height="333" role="img" aria-label="${p.label}">${ticks}${g}</svg>`;
+}
+
+const PROPS = [
+ {id:'P1', name:'Chibi · 3 heads', desc:'Huge round head, stubby limbs, big hands and feet. Maximum cute.', note:'<b>3D:</b> very forgiving to rig; faces carry all the personality; costumes need exaggerated shapes.', p:{label:'Chibi proportions',n:3,hw:1.15,neck:0.05,sh:0.78,ww:0.85,hip:0.85,cr:0.70,arm:0.62,armW:26,legW:34,hand:0.13,foot:22}},
+ {id:'P2', name:'Toon · 4.5 heads', desc:'Big head, short body, chunky limbs. Cartoon-network energy.', note:'<b>3D:</b> easy poses; expressive faces read at distance; limited costume realism.', p:{label:'Toon proportions',n:4.5,hw:1.0,neck:0.12,sh:1.25,ww:0.82,hip:0.88,cr:0.57,arm:1.75,armW:17,legW:23,hand:0.17,foot:17}},
+ {id:'P3', name:'Stylized hero · 6 heads', desc:'Slightly large head, broad V-taper, oversized hands and feet.', note:'<b>3D:</b> the Pixar / game-hero zone; strong silhouette, forgiving anatomy.', p:{label:'Stylized hero proportions',n:6,hw:0.88,neck:0.2,sh:2.0,ww:0.72,hip:0.82,cr:0.52,arm:2.3,armW:19,legW:25,hand:0.2,foot:15}},
+ {id:'P4', name:'Semi-real · 7 heads', desc:'Near-natural proportions with gently simplified hands and a touch more head.', note:'<b>3D:</b> needs good topology at joints; reads as "real but illustrated".', p:{label:'Semi-real proportions',n:7,hw:0.82,neck:0.22,sh:1.78,ww:0.8,hip:0.88,cr:0.5,arm:2.5,armW:13,legW:19,hand:0.14,foot:12}},
+ {id:'P5', name:'Realistic · 7.5–8 heads', desc:'Textbook adult proportions; stylization comes only from rendering.', note:'<b>3D:</b> highest anatomical demand; blend shapes and corrective joints matter.', p:{label:'Realistic proportions',n:7.7,hw:0.77,neck:0.25,sh:1.8,ww:0.8,hip:0.9,cr:0.5,arm:2.6,armW:12,legW:17,hand:0.13,foot:10}},
+ {id:'P6', name:'Fashion · 9 heads', desc:'Small head, long legs, narrow frame. Elegant, lanky, editorial.', note:'<b>3D:</b> great for clothing showcase; fragile silhouettes and thin limbs need care.', p:{label:'Fashion-elongated proportions',n:9,hw:0.75,neck:0.3,sh:1.75,ww:0.78,hip:0.85,cr:0.47,arm:2.9,armW:8.5,legW:12,hand:0.12,foot:8}}
+];
+
+function build(list, gridId, render){
+  const el=document.getElementById(gridId);
+  list.forEach(item=>{
+    const b=document.createElement('button');
+    b.className='card'; b.type='button'; b.setAttribute('aria-pressed','false'); b.dataset.id=item.id;
+    b.innerHTML=`<span class="badge">${item.id}</span><span class="check" aria-hidden="true"></span><span class="stage">${render(item)}</span><span class="name">${item.name}</span><span class="desc">${item.desc}</span><span class="note">${item.note}</span>`;
+    b.addEventListener('click',()=>{ b.setAttribute('aria-pressed', b.getAttribute('aria-pressed')==='true'?'false':'true'); update(); });
+    el.appendChild(b);
+  });
+}
+function update(){
+  const ids=[...document.querySelectorAll('.card[aria-pressed="true"]')].map(b=>b.dataset.id);
+  document.getElementById('picks').textContent = ids.length ? ids.join(', ') : 'none yet';
+}
+build(LINES,'gridL',i=>bust({...i.o,label:i.name}));
+build(PROPS,'gridP',i=>fig(i.p));
+</script>
+</body>
+</html>
