@@ -1,10 +1,10 @@
 # Painterly figure
 
-An original semi-real woman in a painterly, hand-sculpted style, standing in an A-pose (about 1.73 m).
+An original, stylized young woman in a painterly, hand-sculpted style, standing in an A-pose (about 1.64 m).
 
 | File | What it is |
 | --- | --- |
-| `character.glb` | The model: separate named parts, colour painted into vertex colours, about 427k triangles |
+| `character.glb` | The model: separate named parts, colour painted into vertex colours, about 431k triangles |
 | `sculpt.py` | Rebuilds the model from scratch. Shapes, colours and proportions are all edited here |
 | `index.html` | Turntable viewer (paint, clay and outline modes) |
 | `renders/` | Turnaround sheet and face close-up |
