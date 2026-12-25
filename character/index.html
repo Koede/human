@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painterly figure</title>
+<meta name="claude:search" content="A 3D turntable of an original stylized woman with painterly, hand-sculpted looks. Drag to rotate, scroll to zoom, jump to front, three-quarter, side, back and face views, and switch between paint, bare clay and chunky outlines. Light neutral studio backdrop.">
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#d9d5d0;font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:#222}
+  canvas{display:block;touch-action:none;cursor:grab}
+  canvas:active{cursor:grabbing}
+  .bar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:6px;flex-wrap:wrap;justify-content:center;width:min(640px,96vw)}
+  button{font:inherit;border:1px solid #0003;background:#fffc;border-radius:999px;padding:6px 13px;cursor:pointer;color:#222}
+  button[aria-pressed="true"]{background:#222;color:#fff}
+  .sep{width:10px}
+  #msg{position:fixed;left:0;right:0;top:45%;text-align:center}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<div id="msg" role="status">Loading the sculpt…</div>
+<div class="bar">
+  <button type="button" data-view="front">Front</button>
+  <button type="button" data-view="quarter">3/4</button>
+  <button type="button" data-view="side">Side</button>
+  <button type="button" data-view="back">Back</button>
+  <button type="button" data-view="face">Face</button>
+  <button type="button" data-view="hand">Hand</button>
+  <span class="sep"></span>
+  <button type="button" id="clay" aria-pressed="false">Clay</button>
+  <button type="button" id="line" aria-pressed="false">Outlines</button>
+  <button type="button" id="spin" aria-pressed="false">Spin</button>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const q = new URLSearchParams(location.search);
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#d9d5d0');
+const camera = new THREE.PerspectiveCamera(16, 1, 0.1, 40);
+
+// The paint already carries light and shadow, so the lamps stay gentle.
+scene.add(new THREE.HemisphereLight(0xfff6ec, 0x8a7f96, 2.35));
+// Lamps ride with the camera so every side of the turntable is readable.
+const key = new THREE.DirectionalLight(0xfff0dd, 1.25); key.position.set(-1.2, 1.4, 2); key.target.position.set(0, 0, -1);
+const rim = new THREE.DirectionalLight(0xbcd0ff, 0.8); rim.position.set(2.2, 0.8, -1.5); rim.target.position.set(0, 0, -1);
+camera.add(key, key.target, rim, rim.target); scene.add(camera);
+
+const sc = document.createElement('canvas'); sc.width = sc.height = 128;
+const sx = sc.getContext('2d'), g = sx.createRadialGradient(64, 64, 6, 64, 64, 62);
+g.addColorStop(0, 'rgba(50,35,55,.38)'); g.addColorStop(1, 'rgba(50,35,55,0)');
+sx.fillStyle = g; sx.fillRect(0, 0, 128, 128);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.55),
+  new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false }));
+floor.rotation.x = -Math.PI / 2; floor.position.y = 0.001; scene.add(floor);
+
+const painted = new THREE.MeshLambertMaterial({ vertexColors: true });
+const clayMat = new THREE.MeshStandardMaterial({ color: '#b9a99c', roughness: 0.85 });
+const glint = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+const lineMat = new THREE.ShaderMaterial({
+  side: THREE.BackSide,
+  vertexShader: 'void main(){ vec4 mv=modelViewMatrix*vec4(position,1.0); mv.xyz+=normalize(normalMatrix*normal)*0.0032; gl_Position=projectionMatrix*mv; }',
+  fragmentShader: 'void main(){ gl_FragColor=vec4(0.16,0.07,0.08,1.0); }'
+});
+const meshes = [], outlines = [];
+let ready = false;
+new GLTFLoader().load('./character.glb', gltf => {
+  gltf.scene.traverse(o => { if (o.isMesh) meshes.push(o); });
+  for (const m of meshes) {
+    m.material = m.name.startsWith('glint') ? glint : painted;
+    if (/^(head|hair|jacket|top|trousers|left|right)/.test(m.name)) {
+      const h = new THREE.Mesh(m.geometry, lineMat); h.visible = false; m.add(h); outlines.push(h);
+    }
+  }
+  scene.add(gltf.scene);
+  document.getElementById('msg').textContent = '';
+  ready = true; window.__ready = true;
+}, e => { if (e.total) document.getElementById('msg').textContent = 'Loading the sculpt… ' + Math.round(100 * e.loaded / e.total) + '%'; },
+  () => { document.getElementById('msg').textContent = 'The model file (character.glb) could not be loaded. Open the artifact link, or serve this folder over HTTP.'; });
+
+const VIEWS = { front: [0, 0.855, 7.0], quarter: [0.62, 0.855, 7.0], side: [Math.PI / 2, 0.855, 7.0], back: [Math.PI, 0.855, 7.0], face: [0.22, 1.545, 1.7], hand: [0.9, 0.83, 1.15] };
+let [az, ty, dist] = VIEWS[q.get('view')] || VIEWS.quarter, pol = Math.PI / 2 - 0.04;
+let goal = { az, ty, dist, hand: q.get('view') === 'hand' }, spin = false, tx = goal.hand ? 0.34 : 0;
+function setView(n) {
+  const [a, y, d] = VIEWS[n];
+  goal = { az: a + Math.round((az - a) / (2 * Math.PI)) * 2 * Math.PI, ty: y, dist: d, hand: n === 'hand' };
+}
+document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+function toggle(id, fn) {
+  const b = document.getElementById(id); let on = false;
+  b.addEventListener('click', () => { on = !on; b.setAttribute('aria-pressed', on); fn(on); });
+}
+toggle('clay', on => meshes.forEach(m => { if (!m.name.startsWith('glint')) m.material = on ? clayMat : painted; }));
+toggle('line', on => outlines.forEach(o => { o.visible = on; }));
+toggle('spin', on => { spin = on; });
+if (q.has('still')) document.querySelector('.bar').style.display = 'none';
+if (q.has('lines')) setTimeout(() => document.getElementById('line').click(), 1500);
+if (q.has('clay')) setTimeout(() => document.getElementById('clay').click(), 1500);
+
+let drag = null;
+const el = renderer.domElement;
+el.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; el.setPointerCapture(e.pointerId); });
+el.addEventListener('pointermove', e => {
+  if (!drag) return;
+  goal.az = az -= (e.clientX - drag[0]) * 0.008;
+  goal.ty = ty = Math.min(1.65, Math.max(0.1, ty + (e.clientY - drag[1]) * 0.0009 * goal.dist / 3));
+  drag = [e.clientX, e.clientY];
+});
+el.addEventListener('pointerup', () => { drag = null; });
+el.addEventListener('pointercancel', () => { drag = null; });
+el.addEventListener('wheel', e => { e.preventDefault(); goal.dist = Math.min(11, Math.max(0.8, goal.dist * Math.exp(e.deltaY * 0.001))); }, { passive: false });
+
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+
+renderer.setAnimationLoop(() => {
+  if (spin) goal.az += 0.007;
+  az += (goal.az - az) * 0.14; ty += (goal.ty - ty) * 0.14; dist += (goal.dist - dist) * 0.14;
+  const d = dist / Math.min(1, camera.aspect / 0.55);
+  tx += ((goal.hand ? 0.34 : 0) - tx) * 0.14;
+  camera.position.set(tx + d * Math.sin(az) * Math.sin(pol), ty + d * Math.cos(pol), d * Math.cos(az) * Math.sin(pol));
+  camera.lookAt(tx, ty, 0);
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
