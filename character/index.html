@@ -82,7 +82,7 @@ new GLTFLoader().load('./character.glb', gltf => {
 }, e => { if (e.total) document.getElementById('msg').textContent = 'Loading the sculpt… ' + Math.round(100 * e.loaded / e.total) + '%'; },
   () => { document.getElementById('msg').textContent = 'The model file (character.glb) could not be loaded. Open the artifact link, or serve this folder over HTTP.'; });
 
-const VIEWS = { front: [0, 0.855, 7.0], quarter: [0.62, 0.855, 7.0], side: [Math.PI / 2, 0.855, 7.0], back: [Math.PI, 0.855, 7.0], face: [0.22, 1.545, 1.7], hand: [0.9, 0.83, 1.15] };
+const VIEWS = { front: [0, 0.83, 7.0], quarter: [0.62, 0.83, 7.0], side: [Math.PI / 2, 0.83, 7.0], back: [Math.PI, 0.83, 7.0], face: [0.22, 1.49, 2.05], hand: [0.9, 0.74, 1.2] };
 let [az, ty, dist] = VIEWS[q.get('view')] || VIEWS.quarter, pol = Math.PI / 2 - 0.04;
 let goal = { az, ty, dist, hand: q.get('view') === 'hand' }, spin = false, tx = goal.hand ? 0.34 : 0;
 function setView(n) {

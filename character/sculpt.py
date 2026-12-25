@@ -16,7 +16,9 @@ from scipy.ndimage import map_coordinates
 from skimage import measure
 
 OUT = Path(__file__).with_name("character.glb")
-HEAD_SCALE = 1.13
+HEAD_SCALE = np.array([1.33, 1.25, 1.29], np.float32)  # wider than tall reads younger
+HEAD_DROP = 0.034
+HAND_SCALE = 1.14
 RNG = np.random.default_rng(7)
 
 
@@ -184,6 +186,18 @@ def mesh(f, lo, hi, vox, tris, name, lumpy=0.0, lumpy_freq=50.0, occlude=True):
     return v, fc
 
 
+def taubin(v, f, rounds):
+    """Smooth a mesh without shrinking it."""
+    e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    e = np.concatenate([e, e[:, ::-1]])
+    deg = np.maximum(np.bincount(e[:, 0], minlength=len(v)), 1)[:, None]
+    for _ in range(rounds):
+        for k in (0.55, -0.58):
+            avg = np.stack([np.bincount(e[:, 0], v[e[:, 1], a], minlength=len(v)) for a in range(3)], 1) / deg
+            v = (v + k * (avg - v)).astype(np.float32)
+    return v
+
+
 def normals(v, f):
     fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
     n = np.zeros_like(v)
@@ -252,9 +266,9 @@ def blob(v, c, s):
 
 
 # ------------------------------------------------------------------ head
-EYE_R = 0.0197
-EYE = {s: V(s * 0.0335, 1.534, 0.0595) for s in (-1, 1)}
-EYE_W, EYE_TOP, EYE_BOT = 0.0190, 0.0108, 0.0080
+EYE_R = 0.0272
+EYE = {s: V(s * 0.0405, 1.531, 0.0505) for s in (-1, 1)}
+EYE_W, EYE_TOP, EYE_BOT = 0.0246, 0.0150, 0.0118
 
 
 def eye_frame(p, s):
@@ -269,26 +283,25 @@ def eye_opening(p, s):
     return np.maximum(np.maximum(v - EYE_TOP * k, -EYE_BOT * k - v), np.abs(u) - EYE_W)
 
 
-def head_sdf(p):
+def head_base(p):
     d = ellipsoid(p, V(0, 1.563, -0.012), V(0.083, 0.096, 0.096))
-    d = smin(d, ellipsoid(p, V(0, 1.522, 0.010), V(0.071, 0.080, 0.071)), 0.028)
+    d = smin(d, ellipsoid(p, V(0, 1.524, 0.010), V(0.075, 0.076, 0.071)), 0.028)
     for s in (-1, 1):
-        d = smin(d, cone(p, V(s * 0.050, 1.492, 0.000), V(s * 0.012, 1.453, 0.052), 0.021, 0.014), 0.026)
-        d = smin(d, ellipsoid(p, V(s * 0.040, 1.505, 0.050), V(0.029, 0.025, 0.028)), 0.024)
-    d = smin(d, ellipsoid(p, V(0, 1.453, 0.056), V(0.019, 0.015, 0.016)), 0.016)
-    d = smin(d, ellipsoid(p, V(0, 1.473, 0.063), V(0.027, 0.018, 0.019)), 0.014)
+        d = smin(d, cone(p, V(s * 0.052, 1.497, 0.000), V(s * 0.012, 1.461, 0.050), 0.021, 0.014), 0.026)
+        d = smin(d, ellipsoid(p, V(s * 0.042, 1.501, 0.048), V(0.032, 0.027, 0.029)), 0.024)
+    d = smin(d, ellipsoid(p, V(0, 1.4615, 0.052), V(0.023, 0.015, 0.016)), 0.018)
+    d = smin(d, ellipsoid(p, V(0, 1.478, 0.062), V(0.027, 0.018, 0.019)), 0.014)
     for s in (-1, 1):  # sockets, then lids wrapped round the eyeballs
-        d = smax(d, -ellipsoid(p, V(s * 0.033, 1.537, 0.094), V(0.028, 0.021, 0.024)), 0.012)
+        d = smax(d, -ellipsoid(p, V(s * 0.0405, 1.532, 0.095), V(0.033, 0.025, 0.027)), 0.017)
     for s in (-1, 1):
         shell = np.abs(length(p - EYE[s]) - (EYE_R + 0.0021)) - 0.0021
         lid = np.maximum(shell, EYE[s][2] - p[:, 2])
         lid = np.maximum(lid, -eye_opening(p, s))
         d = smin(d, lid, 0.0055)
-        d = np.maximum(d, -np.maximum(eye_opening(p, s), EYE[s][2] - p[:, 2])) if False else d
     # nose
-    d = smin(d, cone(p, V(0, 1.540, 0.074), V(0, 1.501, 0.0945), 0.0052, 0.0080), 0.010)
+    d = smin(d, cone(p, V(0, 1.526, 0.069), V(0, 1.505, 0.0875), 0.0048, 0.0068), 0.012)
     for s in (-1, 1):
-        d = smin(d, sphere(p, V(s * 0.0088, 1.4965, 0.0838), 0.0062), 0.006)
+        d = smin(d, sphere(p, V(s * 0.0066, 1.502, 0.0815), 0.0048), 0.006)
         ear = ellipsoid(p, V(s * 0.084, 1.522, -0.014), V(0.009, 0.027, 0.018))
         ear = smax(ear, -ellipsoid(p, V(s * 0.093, 1.522, -0.010), V(0.007, 0.017, 0.010)), 0.004)
         d = smin(d, ear, 0.006)
@@ -297,10 +310,28 @@ def head_sdf(p):
     return d
 
 
+MOUTH_W = 0.0220
+
+
+def mouth_line(x):
+    """Where the lips meet: corners turned up."""
+    t = x / MOUTH_W
+    return 1.4752 + 0.0078 * t * t
+
+
+def head_sdf(p):
+    d = head_base(p)
+    for s in (-1, 1):  # little dimples at the corners
+        c = V(s * (MOUTH_W + 0.0028), mouth_line(MOUTH_W) + 0.0008, 0.0)
+        c[2] = 0.0735
+        d = smax(d, -sphere(p, c, 0.0030), 0.004)
+    return d
+
+
 # ------------------------------------------------------------------ torso
 TY = [0.86, 0.90, 0.95, 1.02, 1.09, 1.14, 1.20, 1.25, 1.30, 1.345, 1.38, 1.40]
-TW = [0.112, 0.146, 0.154, 0.134, 0.108, 0.111, 0.126, 0.138, 0.146, 0.146, 0.100, 0.052]
-TH = [0.070, 0.098, 0.105, 0.090, 0.074, 0.076, 0.084, 0.090, 0.084, 0.072, 0.060, 0.045]
+TW = [0.106, 0.127, 0.132, 0.121, 0.108, 0.111, 0.126, 0.138, 0.146, 0.146, 0.100, 0.052]
+TH = [0.068, 0.090, 0.095, 0.085, 0.074, 0.076, 0.084, 0.090, 0.084, 0.072, 0.060, 0.045]
 TZ = [-0.01, -0.018, -0.022, -0.012, -0.004, -0.003, 0.0, 0.004, -0.006, -0.014, -0.015, -0.015]
 
 
@@ -310,7 +341,7 @@ def torso_sdf(p):
     d = (np.sqrt((p[:, 0] / w) ** 2 + ((p[:, 2] - z) / h) ** 2) - 1) * np.minimum(w, h)
     d = smax(d, np.maximum(TY[0] - y, y - TY[-1]), 0.02)
     for s in (-1, 1):
-        d = smin(d, ellipsoid(p, V(s * 0.052, 1.232, 0.046), V(0.048, 0.044, 0.042)), 0.045)
+        d = smin(d, ellipsoid(p, V(s * 0.052, 1.232, 0.046), V(0.040, 0.036, 0.034)), 0.045)
     return d.astype(np.float32)
 
 
@@ -393,7 +424,7 @@ def trousers_sdf(p):
     for s in (-1, 1):
         leg = chain(p, [V(s * 0.074, 0.935, -0.016), V(s * 0.090, 0.720, -0.012),
                         V(s * 0.096, 0.500, -0.010), V(s * 0.104, 0.100, -0.014)],
-                    [0.090, 0.069, 0.058, 0.064])
+                    [0.082, 0.063, 0.053, 0.060])
         legs = leg if legs is None else np.minimum(legs, leg)
     d = smin(pelvis, legs, 0.055)
     band = np.maximum(t - 0.013, np.abs(y - 1.080) - 0.015) - 0.001
@@ -401,12 +432,15 @@ def trousers_sdf(p):
     fold = (np.exp(-((y - 0.505) / 0.045) ** 2) * np.sin(y * 150 + p[:, 0] * 55 + p[:, 2] * 40)
             + np.exp(-((y - 0.175) / 0.050) ** 2) * np.sin(y * 130 - p[:, 0] * 60 + p[:, 2] * 70))
     d = d + 0.0013 * fold
-    return np.maximum(d, 0.132 - y).astype(np.float32)
+    d = np.maximum(d, 0.132 - y)
+    for s_ in (-1, 1):
+        d = smin(d, torus(p, V(s_ * 0.1032, 0.150, -0.014), V(0, 1, 0), 0.0575, 0.0105), 0.004)
+    return d.astype(np.float32)
 
 
 def foot_local(p, s):
     a = s * 0.13  # toes turned out a little
-    q = (p - V(s * 0.106, 0, -0.012)) / 1.09
+    q = (p - V(s * 0.106, 0, -0.012)) / 1.22
     x = q[:, 0] * np.cos(a) - q[:, 2] * np.sin(a)
     z = q[:, 0] * np.sin(a) + q[:, 2] * np.cos(a)
     return np.stack([x, q[:, 1], z], 1).astype(np.float32)
@@ -427,7 +461,7 @@ def shoe_sdf(s):
             d = smin(d, chain(q, [V(-0.020, y - 0.008, z), V(0, y, z + 0.004), V(0.020, y - 0.008, z)],
                               [0.0038] * 3), 0.0025)
         ankle = cone(q, V(0, 0.155, -0.004), V(0, 0.070, -0.004), 0.030, 0.033)
-        return (smin(d, ankle, 0.006) * 1.09).astype(np.float32)
+        return (smin(d, ankle, 0.006) * 1.22).astype(np.float32)
     return f
 
 
@@ -481,50 +515,29 @@ HC = V(0, 1.55, -0.02)
 def hair_locks():
     L = []
 
-    def add(pts, r, flat=2.7):
-        c = spline(pts, 46)
-        r = r * 1.24
-        L.append((c, r, flat))
-        if r > 0.018:  # thinner strands riding on top give the sculpted, layered read
-            out = c - HC
-            out /= np.maximum(length(out)[:, None], 1e-9)
-            tang = np.gradient(c, axis=0)
-            sid = np.cross(out, tang)
-            sid /= np.maximum(length(sid)[:, None], 1e-9)
-            t = np.linspace(0, 1, len(c))[:, None]
-            for k, shift in enumerate((0.62, -0.55)):
-                wob = shift + 0.28 * np.sin(t * 9 + k * 2 + len(L))
-                L.append(((c + sid * r * wob + out * r * 0.30).astype(np.float32), r * 0.34, 1.6))
+    def add(pts, r, flat=2.4):
+        L.append((spline(pts, 46), r, flat))
 
-    # side-swept fringe, parted on her left
-    add([(0.030, 1.668, 0.030), (-0.006, 1.641, 0.088), (-0.046, 1.603, 0.093), (-0.077, 1.566, 0.075),
-         (-0.092, 1.522, 0.050), (-0.089, 1.468, 0.042), (-0.112, 1.415, 0.048), (-0.092, 1.368, 0.064)], 0.0215)
-    add([(0.024, 1.674, 0.006), (-0.040, 1.674, 0.058), (-0.086, 1.628, 0.056), (-0.103, 1.556, 0.028),
-         (-0.093, 1.482, 0.014), (-0.122, 1.420, 0.022), (-0.108, 1.362, 0.034)], 0.0235)
-    add([(0.032, 1.662, 0.052), (0.008, 1.646, 0.088), (-0.024, 1.628, 0.095), (-0.050, 1.601, 0.092),
-         (-0.070, 1.566, 0.079)], 0.0115)
-    add([(0.030, 1.668, 0.030), (0.066, 1.660, 0.064), (0.091, 1.606, 0.054), (0.092, 1.530, 0.040),
-         (0.110, 1.465, 0.032), (0.095, 1.408, 0.056), (0.114, 1.356, 0.056)], 0.0215)
-    add([(0.034, 1.668, 0.050), (0.060, 1.645, 0.080), (0.078, 1.603, 0.072), (0.086, 1.560, 0.058),
-         (0.095, 1.515, 0.052)], 0.0105)
-    # sides and back
-    for i, th in enumerate(np.radians(np.linspace(-108, 108, 15))):
+    # big swooping fringe, parted on her left, ends flicked out
+    add([(0.032, 1.668, 0.030), (-0.004, 1.655, 0.088), (-0.046, 1.628, 0.094), (-0.080, 1.590, 0.077),
+         (-0.098, 1.535, 0.052), (-0.096, 1.480, 0.044), (-0.110, 1.434, 0.050), (-0.140, 1.426, 0.058)], 0.031)
+    add([(0.022, 1.677, 0.000), (-0.040, 1.679, 0.052), (-0.090, 1.634, 0.052), (-0.108, 1.560, 0.024),
+         (-0.102, 1.486, 0.008), (-0.116, 1.432, 0.012), (-0.150, 1.428, 0.018)], 0.034)
+    add([(0.030, 1.669, 0.030), (0.068, 1.663, 0.062), (0.096, 1.610, 0.052), (0.100, 1.535, 0.036),
+         (0.100, 1.470, 0.034), (0.114, 1.432, 0.046), (0.142, 1.430, 0.052)], 0.029)
+    add([(0.030, 1.677, 0.000), (0.082, 1.660, 0.012), (0.108, 1.580, -0.006), (0.104, 1.490, -0.014),
+         (0.120, 1.430, -0.010), (0.152, 1.434, -0.006)], 0.033)
+    for i, th in enumerate(np.radians(np.linspace(-102, 102, 6))):
         sx, cz = np.sin(th), -np.cos(th)
-        ph = i * 2.4
-        wav = lambda y: 0.010 * np.sin(y * 62 + ph)
-        side = lambda y: 0.011 * np.cos(y * 62 + ph)
+        ph = i * 1.7
 
         def ring(y, rx, rz):
-            return (sx * (rx + wav(y)) - cz * side(y), y, HC[2] + cz * (rz + wav(y)) + sx * side(y))
+            w = 0.004 * np.sin(y * 48 + ph)
+            return (sx * (rx + w), y, HC[2] + cz * (rz + w))
 
-        tip = 1.352 + 0.022 * np.sin(i * 1.9)
-        add([(0.022 + 0.01 * sx, 1.668, HC[2] + 0.028 * cz), ring(1.648, 0.066, 0.070),
-             ring(1.575, 0.096, 0.104), ring(1.495, 0.095, 0.100), ring(1.430, 0.122, 0.106),
-             ring(tip + 0.022, 0.128, 0.104), ring(tip, 0.108, 0.086)], 0.0225 + 0.003 * np.sin(i * 3.1))
-    # a few flyaway curls so it feels sculpted, not helmeted
-    add([(-0.085, 1.500, 0.035), (-0.130, 1.455, 0.030), (-0.138, 1.412, 0.040), (-0.122, 1.400, 0.052)], 0.0085)
-    add([(0.100, 1.470, 0.000), (0.138, 1.432, 0.005), (0.142, 1.388, 0.015), (0.126, 1.376, 0.028)], 0.0095)
-    add([(0.028, 1.670, 0.000), (-0.012, 1.690, 0.022), (-0.060, 1.676, 0.030), (-0.088, 1.645, 0.026)], 0.0105)
+        add([(0.022 + 0.01 * sx, 1.668, HC[2] + 0.028 * cz), ring(1.650, 0.064, 0.072),
+             ring(1.585, 0.092, 0.106), ring(1.505, 0.098, 0.104), ring(1.440, 0.108, 0.104),
+             ring(1.412, 0.094, 0.084)], 0.034, 2.6)
     return L
 
 
@@ -562,7 +575,7 @@ def lock_sdf(p, pts, r0, flat):
         best[m] = d[m]
         ang[m] = th[m]
         along[m] = (i + h[m]) / (n - 1)
-    best = best + 0.00085 * np.sin(ang * 7 + along * 9) * np.clip(np.sin(np.pi * along), 0, 1)
+    best = best + 0.00030 * np.sin(ang * 3 + along * 4) * np.clip(np.sin(np.pi * along), 0, 1)
     out[idx] = best / (1 + (flat - 1) * 0.35)
     return out
 
@@ -570,10 +583,10 @@ def lock_sdf(p, pts, r0, flat):
 def hair_sdf(p):
     base = ellipsoid(p, V(0, 1.574, -0.026), V(0.090, 0.095, 0.100))
     base = smin(base, ellipsoid(p, V(0, 1.466, -0.068), V(0.108, 0.108, 0.048)), 0.035)
-    face = ellipsoid(p, V(0, 1.492, 0.090), V(0.078, 0.122, 0.084))
+    face = ellipsoid(p, V(0, 1.481, 0.090), V(0.081, 0.122, 0.084))
     d = smax(base, -face, 0.012)
     for pts, r, flat in LOCKS:
-        d = smin(d, lock_sdf(p, pts, r, flat), 0.0095 if r > 0.012 else 0.004)
+        d = smin(d, lock_sdf(p, pts, r, flat), 0.0045)
     return d.astype(np.float32)
 
 
@@ -591,31 +604,29 @@ def build():
     freckles = []
     for _ in range(44):
         x = RNG.normal(0, 0.030)
-        y = 1.508 + RNG.normal(0, 0.0065)
+        y = 1.503 + RNG.normal(0, 0.006)
         if abs(x) < 0.050:
             freckles.append(V(x, y, surface_z(head_sdf, x, y)))
 
     def col_head(v, n):
-        c = paint(v, n, "c0776c", "eeb391", "ffd6b2", (0.014, 0.034, 0.018), 0.09, 0.016, 1)
+        c = paint(v, n, "d88f7e", "f2b996", "ffdab8", (0.014, 0.034, 0.018), 0.032, 0.007, 1)
         for s in (-1, 1):
-            c = mix(c, rgb("e0736b")[None], 0.55 * blob(v, V(s * 0.046, 1.506, 0.068), V(0.019, 0.013, 0.022)))
+            c = mix(c, rgb("ec6f73")[None], 0.46 * blob(v, V(s * 0.050, 1.497, 0.068), V(0.018, 0.012, 0.022)))
             c = mix(c, rgb("e0736b")[None], 0.45 * blob(v, V(s * 0.090, 1.522, -0.008), V(0.012, 0.022, 0.016)))
-            c = mix(c, rgb("a85a63")[None], 0.35 * blob(v, V(s * 0.033, 1.549, 0.078), V(0.019, 0.007, 0.014)))
+            c = mix(c, rgb("a85a63")[None], 0.14 * blob(v, V(s * 0.038, 1.555, 0.078), V(0.023, 0.007, 0.014)))
             u, w = eye_frame(v, s)
             k = np.clip(1 - (u / EYE_W) ** 2, 0, 1)
-            front = v[:, 2] > EYE[s][2] + 0.006
-            liner = front & (np.abs(u) < EYE_W * 1.08) & (w > EYE_TOP * k - 0.0012) & (w < EYE_TOP * k + 0.0022)
-            c[liner] = rgb("4a2428")
-            low = front & (np.abs(u) < EYE_W) & (w < -EYE_BOT * k + 0.0006) & (w > -EYE_BOT * k - 0.0014)
-            c[low] = c[low] * 0.4 + rgb("9c5254") * 0.6
-            c = mix(c, rgb("9a4b4c")[None], 0.8 * blob(v, V(s * 0.0062, 1.4905, 0.0875), V(0.0028, 0.0017, 0.004)))
-        c = mix(c, rgb("e2776a")[None], 0.42 * blob(v, V(0, 1.499, 0.100), V(0.012, 0.010, 0.014)))
-        c = mix(c, rgb("ffdcb8")[None], 0.40 * blob(v, V(0, 1.523, 0.088), V(0.004, 0.014, 0.012)))
+            front = v[:, 2] > EYE[s][2] + 0.008
+            liner = front & (u > -EYE_W * 0.6) & (np.abs(u) < EYE_W) & (w > EYE_TOP * k - 0.001) & (w < EYE_TOP * k + 0.0018)
+            c[liner] = c[liner] * 0.3 + rgb("5a2c2c") * 0.7
+            c = mix(c, rgb("b86a66")[None], 0.35 * blob(v, V(s * 0.0046, 1.4978, 0.0845), V(0.0020, 0.0013, 0.004)))
+        c = mix(c, rgb("e2776a")[None], 0.42 * blob(v, V(0, 1.505, 0.095), V(0.010, 0.009, 0.013)))
+        c = mix(c, rgb("ffdcb8")[None], 0.40 * blob(v, V(0, 1.520, 0.082), V(0.0035, 0.011, 0.012)))
         for fk in freckles:
-            c = mix(c, rgb("b56e56")[None], 0.40 * blob(v, fk, 0.00135))
+            c = mix(c, rgb("b56e56")[None], 0.24 * blob(v, fk, 0.00135))
         return c
 
-    add("head", hm, col_head, 0.75)
+    add("head", hm, col_head, 0.34)
 
     # --- arms and hands
     for s, label in ((1, "left"), (-1, "right")):
@@ -625,7 +636,7 @@ def build():
         am = mesh(f, lo, hi, 0.0013, 20000, label + " arm", 0.0003, 70)
 
         def col_arm(v, n, tips=tips, knuckles=knuckles, curl=curl):
-            c = paint(v, n, "c0776c", "ebae8d", "ffd3ae", (0.011, 0.030, 0.012), 0.09, 0.018, 2)
+            c = paint(v, n, "c0776c", "ebae8d", "ffd3ae", (0.011, 0.030, 0.012), 0.055, 0.012, 2)
             for t in tips:
                 c = mix(c, rgb("de7a70")[None], 0.55 * blob(v, t, 0.010))
                 nail = blob(v, t - curl * 0.0052, 0.0052) * np.clip(-(n @ curl), 0, 1)
@@ -637,97 +648,111 @@ def build():
         add(label + " arm", am, col_arm, 0.8)
 
     # --- hair
-    hr = mesh(hair_sdf, (-0.19, 1.31, -0.17), (0.19, 1.71, 0.135), 0.0022, 100000, "hair", 0.00025, 60)
+    hr = mesh(hair_sdf, (-0.19, 1.31, -0.17), (0.19, 1.745, 0.135), 0.0022, 100000, "hair")
+    hr = (taubin(*hr, 14), hr[1])
 
     def col_hair(v, n):
-        c = paint(v, n, "42202a", "84432d", "c8773e", (0.006, 0.060, 0.006), 0.22, 0.055, 5)
-        band = np.exp(-((v[:, 1] - 1.632 - 0.010 * vnoise(v * V(110, 30, 110), 8)) / 0.011) ** 2)
-        streak = step(-0.1, 0.55, vnoise(v * V(230, 24, 230), 9))
+        c = paint(v, n, "4c2029", "93462f", "d9854a", (0.012, 0.085, 0.012), 0.09, 0.028, 5)
+        band = np.exp(-((v[:, 1] - 1.636 - 0.006 * vnoise(v * V(80, 20, 80), 8)) / 0.010) ** 2)
+        streak = step(-0.3, 0.45, vnoise(v * V(120, 14, 120), 9))
         fine = vnoise(v * V(420, 22, 420), 19)
-        c = c * (1 + 0.17 * fine[:, None])
-        c = mix(c, rgb("e39a52")[None], 0.60 * band * streak * np.clip(n @ LIGHT + 0.35, 0, 1))
+        c = c * (1 + 0.06 * fine[:, None])
+        c = mix(c, rgb("e39a52")[None], 0.72 * band * streak * np.clip(n @ LIGHT + 0.35, 0, 1))
         ends = step(1.45, 1.36, v[:, 1])
         return mix(c, rgb("a4592f")[None], 0.30 * ends)
 
     add("hair", hr, col_hair, 0.9)
 
-    # --- brows, one lifted for a bit of mischief
-    for s, lift in ((1, 0.0038), (-1, 0.0)):
+    # --- coral star clip
+    cx, cy = 0.066, 1.618
+    at = V(cx, cy, surface_z(hair_sdf, cx, cy) + 0.0055)
+    fwd = V(0.42, 0.34, 0.84)
+    fwd /= length(fwd)
+    ax_ = np.cross(V(0, 1, 0), fwd)
+    ax_ /= length(ax_)
+    ay_ = np.cross(fwd, ax_)
+
+    def star_sdf(p):
+        q = p - at
+        u, w, h = q @ ax_, q @ ay_, q @ fwd
+        th = np.arctan2(w, u) - np.pi / 2
+        a5 = np.abs(((th + np.pi / 5) % (2 * np.pi / 5)) - np.pi / 5) / (np.pi / 5)
+        rad = 0.0175 * (1 - 0.50 * a5)
+        return np.maximum((np.sqrt(u * u + w * w) - rad) * 0.7, np.abs(h) - 0.0028) - 0.0018
+
+    cm = mesh(star_sdf, at - 0.026, at + 0.026, 0.0008, 3000, "clip", occlude=False)
+    add("clip", cm, lambda v, n: paint(v, n, "b8354f", "ff6f7d", "ffc0b4", (0.005,) * 3, 0.10, 0.02, 19), 0.0)
+
+    # --- soft, nearly even brows
+    for s, lift in ((1, 0.0010), (-1, 0.0)):
         pts, rad = [], []
         for t in np.linspace(0, 1, 9):
-            x = s * (0.0125 + 0.040 * t)
-            y = 1.5665 + 0.0068 * np.sin(np.pi * min(t * 0.78, 1)) - 0.0042 * t ** 3 + lift * 0.75 * np.sin(np.pi * t * 0.9)
-            r = 0.0027 * (1 - 0.72 * t ** 1.6)
+            x = s * (0.0165 + 0.042 * t)
+            y = 1.5685 + 0.0064 * np.sin(np.pi * min(t * 0.78, 1)) - 0.0042 * t ** 3 + lift * 0.75 * np.sin(np.pi * t * 0.9)
+            r = 0.0029 * (1 - 0.68 * t ** 1.6)
             pts.append(V(x, y, surface_z(head_sdf, x, y) - r * 0.25))
             rad.append(r)
-        xs = sorted((s * 0.006, s * 0.062))
-        bm = mesh(lambda p: chain(p, pts, rad, 0.002), (xs[0], 1.545, 0.04), (xs[1], 1.595, 0.11),
+        xs = sorted((s * 0.008, s * 0.068))
+        bm = mesh(lambda p: chain(p, pts, rad, 0.002), (xs[0], 1.548, 0.03), (xs[1], 1.606, 0.11),
                   0.0007, 2200, "brow", occlude=False)
-        add("brow", bm, lambda v, n: paint(v, n, "3c1a18", "743d2b", "a35c38", (0.002, 0.004, 0.002), 0.3, 0.08, 6), 0.3)
+        bm = (taubin(*bm, 10), bm[1])
+        add("brow", bm, lambda v, n: paint(v, n, "6a3222", "94502f", "b56c40", (0.006, 0.008, 0.006), 0.08, 0.02, 6), 0.3)
 
     # --- upper lashes with a flick
     for s in (-1, 1):
         pts, rad = [], []
         R = EYE_R + 0.0046
-        for u in np.linspace(-EYE_W * 0.86, EYE_W * 0.98, 11):
+        for u in np.linspace(-EYE_W * 0.68, EYE_W * 0.98, 11):
             w = EYE_TOP * (1 - (u / EYE_W) ** 2) + 0.0005
             dy = w + 0.11 * u
             z = EYE[s][2] + np.sqrt(max(R * R - u * u - dy * dy, 1e-8))
             pts.append(V(EYE[s][0] + s * u, EYE[s][1] + dy, z))
-            rad.append(0.0007 + 0.0011 * np.clip((u + EYE_W) / (2 * EYE_W), 0, 1))
+            rad.append(0.0004 + 0.0019 * np.clip((u + EYE_W * 0.68) / (1.5 * EYE_W), 0, 1))
         last = pts[-1]
-        pts.append(last + V(s * 0.0048, 0.0036, -0.0022))
+        pts.append(last + V(s * 0.0038, 0.0030, -0.0022))
         rad.append(0.0003)
         lo = np.min(pts, 0) - 0.004
         hi = np.max(pts, 0) + 0.004
         lm = mesh(lambda p: chain(p, pts, rad), lo, hi, 0.00055, 2000, "lash", occlude=False)
-        add("lash", lm, lambda v, n: np.tile(rgb("2b1216"), (len(v), 1)), 0.0)
+        add("lash", lm, lambda v, n: np.tile(rgb("3b1c1c"), (len(v), 1)), 0.0)
 
-    # --- lips with a small lopsided smile
-    def mouth_line(x):
-        t = x / 0.0235
-        return 1.4705 + 0.0086 * t * t + 0.0018 * np.clip(t, 0, 1) ** 2
-
+    # --- a soft closed smile
     def lip_curve(kind):
         pts, rad = [], []
-        for x in np.linspace(-0.0248, 0.0248, 19):
-            t = x / 0.0252
-            k = max(1 - t * t, 0)
+        for x in np.linspace(-MOUTH_W, MOUTH_W, 23):
+            k = max(1 - (x / (MOUTH_W * 1.02)) ** 2, 0)
             if kind == "up":
-                r = 0.0007 + 0.0029 * k ** 0.8
-                y = mouth_line(x) + r * 0.78 + 0.0012 * np.exp(-((abs(x) - 0.0062) / 0.004) ** 2) - 0.0008 * np.exp(-(x / 0.003) ** 2)
-                z = surface_z(head_sdf, x, y) - r * 0.30
+                r = 0.0006 + 0.0027 * k ** 0.9
+                y = mouth_line(x) + r * 0.66 + 0.0008 * np.exp(-((abs(x) - 0.0055) / 0.004) ** 2) - 0.0006 * np.exp(-(x / 0.003) ** 2)
             else:
-                r = 0.0007 + 0.0040 * k
-                y = mouth_line(x) - r * 0.90
-                z = surface_z(head_sdf, x, y) - r * 0.42
-            pts.append(V(x, y, z))
+                r = 0.0006 + 0.0037 * k
+                y = mouth_line(x) - r * 0.70
+            pts.append(V(x, y, surface_z(head_base, x, y) - r * 0.42))
             rad.append(r)
         return pts, rad
 
     up, lowr = lip_curve("up"), lip_curve("low")
 
     def lips_sdf(p):
-        return smin(chain(p, *up, 0.0015), chain(p, *lowr, 0.0015), 0.0016)
+        return smin(chain(p, *up, 0.0012), chain(p, *lowr, 0.0012), 0.0006)
 
-    lm = mesh(lips_sdf, (-0.032, 1.452, 0.045), (0.032, 1.494, 0.105), 0.0007, 6000, "lips", occlude=False)
+    lm = mesh(lips_sdf, (-0.030, 1.458, 0.040), (0.030, 1.496, 0.110), 0.0006, 7000, "lips", occlude=False)
 
     def col_lips(v, n):
-        c = paint(v, n, "8c3442", "c45a5e", "ee8d86", (0.005, 0.0035, 0.005), 0.18, 0.04, 7)
-        upper = v[:, 1] > mouth_line(v[:, 0])
-        c[upper] *= V(0.88, 0.80, 0.82)
-        line = np.exp(-((v[:, 1] - mouth_line(v[:, 0])) / 0.0009) ** 2)
-        c = mix(c, rgb("5a1c28")[None], line)
-        return mix(c, rgb("ffc2b4")[None], 0.55 * blob(v, V(0.004, 1.4655, 0.090), V(0.006, 0.0022, 0.02)))
+        c = paint(v, n, "bd6b6e", "de8581", "f7ada3", (0.005, 0.0035, 0.005), 0.05, 0.012, 7)
+        line = mouth_line(v[:, 0])
+        c[v[:, 1] > line] *= V(0.94, 0.88, 0.89)
+        c = mix(c, rgb("8a3842")[None], np.exp(-((v[:, 1] - line) / 0.0008) ** 2))
+        return mix(c, rgb("ffd6c9")[None], 0.45 * blob(v, V(0.004, 1.4712, 0.088), V(0.006, 0.0018, 0.02)))
 
-    add("lips", lm, col_lips, 0.25)
+    add("lips", lm, col_lips, 0.2)
 
     # --- clothes
     jf = jacket_sdf_factory()
     jm = mesh(jf, (-0.33, 0.99, -0.14), (0.33, 1.43, 0.135), 0.0022, 70000, "jacket", 0.0014, 42)
 
     def col_jacket(v, n):
-        c = paint(v, n, "2b3a66", "4f7ba3", "8fbccb", (0.013, 0.048, 0.016), 0.22, 0.040, 11)
+        c = paint(v, n, "2b3a66", "4f7ba3", "8fbccb", (0.013, 0.048, 0.016), 0.15, 0.030, 11)
         y, x = v[:, 1], np.abs(v[:, 0])
         o = jacket_opening(y)
         front = v[:, 2] > 0.02
@@ -736,7 +761,7 @@ def build():
         stitch |= (np.abs(x - o - 0.016) < 0.0015) & front & (y < 1.29) & (y > 1.145)
         stitch |= (np.abs(y - 1.2385) < 0.0013) & (x > 0.072) & (x < 0.119) & front
         dash = np.sin((x + y) * 1400) > -0.35
-        c[stitch & dash] = rgb("e2a85a")
+        c[stitch & dash] = c[stitch & dash] * 0.55 + rgb("e2a85a") * 0.45
         wear = np.clip(vnoise(v * 38, 12), 0, 1) * 0.22
         return mix(c, rgb("a9cbd4")[None], wear * np.clip(n @ LIGHT, 0, 1))
 
@@ -753,7 +778,7 @@ def build():
     tm = mesh(top_sdf, (-0.17, 1.04, -0.11), (0.17, 1.40, 0.125), 0.0022, 16000, "top", 0.0008, 50)
 
     def col_top(v, n):
-        c = paint(v, n, "a5562a", "e6a231", "ffd363", (0.012, 0.044, 0.016), 0.18, 0.030, 14)
+        c = paint(v, n, "a5562a", "e6a231", "ffd363", (0.012, 0.044, 0.016), 0.12, 0.022, 14)
         rib = (v[:, 1] > 1.33) & (np.sin(v[:, 0] * 1500) > 0.3)
         c[rib] *= 0.91
         return c
@@ -763,13 +788,13 @@ def build():
     tr = mesh(trousers_sdf, (-0.20, 0.10, -0.15), (0.20, 1.11, 0.12), 0.0028, 40000, "trousers", 0.0012, 30)
 
     def col_trousers(v, n):
-        c = paint(v, n, "3d4338", "737b45", "a9ab66", (0.017, 0.085, 0.022), 0.18, 0.028, 15)
+        c = paint(v, n, "3d4338", "737b45", "a9ab66", (0.017, 0.085, 0.022), 0.12, 0.022, 15)
         y, x = v[:, 1], np.abs(v[:, 0])
         cx = np.interp(y, [0.10, 0.50, 0.72, 0.92], [0.104, 0.096, 0.090, 0.078])
         crease = np.exp(-((x - cx) / 0.0028) ** 2) * ((v[:, 2] > 0.02) & (y < 0.90))
         c = mix(c, rgb("b9b873")[None], 0.55 * crease)
         stitch = ((np.abs(y - 1.064) < 0.0015) | (np.abs(y - 0.135) < 0.0016)) & (np.sin((x + v[:, 2]) * 1400) > -0.3)
-        c[stitch] = rgb("d3b46a")
+        c[stitch] = c[stitch] * 0.6 + rgb("d3b46a") * 0.4
         fly = (np.abs(v[:, 0] - 0.012) < 0.0015) & (v[:, 2] > 0.03) & (y > 0.945) & (y < 1.065)
         c[fly] *= 0.6
         return c
@@ -782,8 +807,8 @@ def build():
     add("waist button", bm, lambda v, n: paint(v, n, "6e3f22", "cf9a45", "ffe09a", (0.004,) * 3, 0.1, 0.02, 13), 0.2)
 
     for s, label in ((1, "left"), (-1, "right")):
-        xs = sorted((s * 0.03, s * 0.20))
-        sm = mesh(shoe_sdf(s), (xs[0], -0.004, -0.12), (xs[1], 0.18, 0.19), 0.0018, 15000, label + " shoe", 0.0004, 60)
+        xs = sorted((s * 0.025, s * 0.23))
+        sm = mesh(shoe_sdf(s), (xs[0], -0.004, -0.14), (xs[1], 0.20, 0.22), 0.0018, 15000, label + " shoe", 0.0004, 60)
 
         def col_shoe(v, n, s=s):
             q = foot_local(v, s)
@@ -831,7 +856,7 @@ def build():
         rings = np.concatenate([np.linspace(0, 0.66, 40), np.linspace(0.69, np.pi * 0.62, 16)])
         seg = 72
         ph = np.linspace(0, 2 * np.pi, seg, endpoint=False)
-        gaze = V(-s * 0.035, -0.01, 1.0)
+        gaze = V(-s * 0.045, 0.02, 1.0)
         gaze /= length(gaze)
         side = np.cross(V(0, 1, 0), gaze)
         side /= length(side)
@@ -852,10 +877,10 @@ def build():
         fc = np.array(fc, np.int64)
         th_of = np.array(th_of, np.float32)
 
-        def col(v_, n, th=th_of):
+        def col(v_, n, th=th_of / 1.09):
             d = v_ - EYE[s]
             ix, iy = d @ side / EYE_R, d @ up_ / EYE_R
-            c = np.tile(rgb("f6eee6"), (len(v_), 1))
+            c = np.tile(rgb("f3e9e3"), (len(v_), 1))
             c = mix(c, rgb("c9a7a8")[None], step(0.62, 1.15, th))
             a = np.arctan2(iy, ix)
             fibres = vnoise(np.stack([np.cos(a) * 14, np.sin(a) * 14, th * 8], 1).astype(np.float32), 20)
@@ -863,14 +888,14 @@ def build():
             iris = mix(iris, rgb("d99a45")[None], step(0.004, -0.085, iy) * step(0.20, 0.36, th))
             iris = iris * (1 + 0.22 * fibres[:, None])
             iris = mix(iris, rgb("23100e")[None], step(0.47, 0.555, th))
-            iris = mix(iris, rgb("120808")[None], step(0.265, 0.235, th))
+            iris = mix(iris, rgb("120808")[None], step(0.320, 0.285, th))
             m = th < 0.575
             c[m] = iris[m]
             lidshade = step(0.02, 0.45, iy)
             return c * (1 - 0.34 * lidshade[:, None])
 
         add("eye", (v, fc), col, 0.0)
-        for off, r in ((V(-0.0038, 0.0035, 0), 0.0022), (V(0.0031, -0.0033, 0), 0.0010)):
+        for off, r in ((V(-0.0058, 0.0056, 0), 0.0038), (V(0.0052, -0.0052, 0), 0.0017)):
             ix, iy = off[0] / EYE_R, off[1] / EYE_R
             hp = EYE[s] + EYE_R * 1.012 * (gaze * np.sqrt(1 - ix * ix - iy * iy) + side * ix + up_ * iy)
             gm = mesh(lambda p: sphere(p, hp, r), hp - r * 1.8, hp + r * 1.8, r / 5, 200, "glint", occlude=False)
@@ -886,11 +911,21 @@ def build():
         c = col(v, n)
         if ao:
             c = shade_ao(c, v, n, ao)
-        if name in ("head", "hair", "brow", "lash", "lips", "eye", "glint", "earring"):
+        if name in ("head", "hair", "brow", "lash", "lips", "teeth", "clip", "eye", "glint", "earring"):
             pivot = V(0, 1.425, -0.014)
-            w = step(1.385, 1.455, v[:, 1])[:, None] if name == "head" else 1.0
+            w = step(1.385, 1.458, v[:, 1])[:, None] if name == "head" else 1.0
             v = (v + (v - pivot) * (HEAD_SCALE - 1) * w).astype(np.float32)
-            n = normals(v, f)
+            v[:, 1:2] -= HEAD_DROP * w
+        if name.endswith("arm"):
+            _, E, W = ARM[1 if name.startswith("left") else -1]
+            d_ = (W - E) / length(W - E)
+            w = step(-0.025, 0.02, (v - W) @ d_)[:, None]
+            v = (v + (v - W) * (HAND_SCALE - 1) * w).astype(np.float32)
+            v[:, 1] -= 0.09
+        else:  # shorten the legs; everything above the hips just moves down
+            y = v[:, 1]
+            v[:, 1] = np.where(y < 0.17, y, np.where(y < 0.90, 0.17 + (y - 0.17) * 0.877, y - 0.09))
+        n = normals(v, f)
         out.append((name, v, n.astype(np.float32), np.clip(c, 0, 1), f))
     return out
 
