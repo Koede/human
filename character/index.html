@@ -63,7 +63,7 @@ const clayMat = new THREE.MeshStandardMaterial({ color: '#b9a99c', roughness: 0.
 const glint = new THREE.MeshBasicMaterial({ color: '#ffffff' });
 const lineMat = new THREE.ShaderMaterial({
   side: THREE.BackSide,
-  vertexShader: 'void main(){ vec4 mv=modelViewMatrix*vec4(position,1.0); mv.xyz+=normalize(normalMatrix*normal)*0.0032; gl_Position=projectionMatrix*mv; }',
+  vertexShader: 'void main(){ vec4 mv=modelViewMatrix*vec4(position,1.0); mv.xyz+=normalize(normalMatrix*normal)*0.0032; mv.z-=0.0042; gl_Position=projectionMatrix*mv; }',
   fragmentShader: 'void main(){ gl_FragColor=vec4(0.16,0.07,0.08,1.0); }'
 });
 const meshes = [], outlines = [];
