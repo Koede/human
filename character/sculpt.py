@@ -7,6 +7,7 @@ mesh it, hand-paint it into vertex colours and export a GLB.
 Units are metres. +y up, +z is the way she faces, +x is her left.
 """
 import json
+import os
 import struct
 from pathlib import Path
 
@@ -15,7 +16,7 @@ import fast_simplification
 from scipy.ndimage import map_coordinates
 from skimage import measure
 
-OUT = Path(__file__).with_name("character.glb")
+OUT = Path(os.environ.get("OUT") or Path(__file__).with_name("character.glb"))
 HEAD_SCALE = np.array([1.33, 1.25, 1.29], np.float32)  # wider than tall reads younger
 HEAD_DROP = 0.034
 HAND_SCALE = 1.14
@@ -266,14 +267,45 @@ def blob(v, c, s):
 
 
 # ------------------------------------------------------------------ head
-EYE_R = 0.0272
-EYE = {s: V(s * 0.0405, 1.531, 0.0505) for s in (-1, 1)}
-EYE_W, EYE_TOP, EYE_BOT = 0.0246, 0.0150, 0.0118
+# Face options: A is the base, the others only list what they change.  FACE=B python sculpt.py
+FACE_BASE = dict(
+    eye_r=0.0272, eye_x=0.0405, eye_w=0.0246, eye_top=0.0150, eye_bot=0.0118, tilt=0.11, iris=1.09,
+    cheek=1.0, jaw=1.0, chin_drop=0.0,
+    bridge=0.0048, tip=0.0068, nostril=0.0048, tip_y=1.505,
+    mouth_w=0.0220, mouth_y=1.4752, smile=0.0078, smirk=0.0, lip_up=1.0, lip_low=1.0, 
+    brow_y=1.5685, brow_r=0.0029, brow_arch=0.0064, brow_drop=0.0042,
+    flick=1.0, lash=1.0, freckles=44, freckle_strength=0.24, blush=0.46)
+FACES = {
+    "A": {},
+    "B": dict(eye_r=0.0300, eye_x=0.0425, eye_w=0.0262, eye_top=0.0170, eye_bot=0.0142, tilt=0.06, iris=1.08,
+              cheek=1.05, jaw=1.03, chin_drop=0.002,
+              bridge=0.0026, tip=0.0054, nostril=0.0036, tip_y=1.504,
+              mouth_w=0.0158, mouth_y=1.4765, smile=0.0048, lip_low=1.10, 
+              brow_y=1.5775, brow_r=0.0021, brow_arch=0.0070, freckles=0, blush=0.62),
+    "C": dict(eye_r=0.0262, eye_x=0.0392, eye_w=0.0262, eye_top=0.0112, eye_bot=0.0092, tilt=0.21, iris=1.02,
+              cheek=0.95, jaw=0.86, chin_drop=-0.004,
+              bridge=0.0054, tip=0.0062, nostril=0.0044, tip_y=1.502,
+              mouth_w=0.0218, mouth_y=1.4752, smile=0.0028, smirk=0.0052, lip_up=1.22, lip_low=1.24,
+              brow_y=1.5635, brow_r=0.0025, brow_arch=0.0040, brow_drop=0.0010,
+              flick=1.9, lash=1.25, freckles=0, blush=0.26),
+    "D": dict(eye_r=0.0268, eye_x=0.0420, eye_w=0.0236, eye_top=0.0136, eye_bot=0.0112, tilt=0.04,
+              cheek=1.0, jaw=1.06, chin_drop=0.001,
+              bridge=0.0050, tip=0.0076, nostril=0.0056, tip_y=1.504,
+              mouth_w=0.0292, mouth_y=1.4738, smile=0.0112, lip_up=0.82, lip_low=0.90, 
+              brow_y=1.5665, brow_r=0.0042, brow_arch=0.0048, brow_drop=0.0024,
+              flick=0.3, lash=0.75, freckles=130, freckle_strength=0.50, blush=0.50),
+}
+FACE_ID = os.environ.get("FACE", "A")
+F = {**FACE_BASE, **FACES[FACE_ID]}
+
+EYE_R = F["eye_r"]
+EYE = {s: V(s * F["eye_x"], 1.531, 0.0505) for s in (-1, 1)}
+EYE_W, EYE_TOP, EYE_BOT = F["eye_w"], F["eye_top"], F["eye_bot"]
 
 
 def eye_frame(p, s):
     u = (p[:, 0] - EYE[s][0]) * s
-    v = p[:, 1] - EYE[s][1] - 0.11 * u
+    v = p[:, 1] - EYE[s][1] - F["tilt"] * u
     return u, v
 
 
@@ -283,25 +315,49 @@ def eye_opening(p, s):
     return np.maximum(np.maximum(v - EYE_TOP * k, -EYE_BOT * k - v), np.abs(u) - EYE_W)
 
 
+FACE_Y = [1.446, 1.450, 1.456, 1.465, 1.477, 1.490, 1.505, 1.522, 1.542, 1.560, 1.576]
+FACE_W = [0.006, 0.022, 0.034, 0.048, 0.061, 0.070, 0.0755, 0.078, 0.0775, 0.072, 0.060]  # half width
+FACE_F = [0.052, 0.062, 0.069, 0.073, 0.0755, 0.077, 0.0775, 0.078, 0.078, 0.072, 0.056]  # front
+FACE_B = [0.030, 0.018, 0.006, -0.008, -0.022, -0.036, -0.048, -0.056, -0.062, -0.060, -0.050]
+
+
+def lower_face(p):
+    """A single smooth surface, so cheek, jaw and chin have no seams or lumps."""
+    y = p[:, 1]
+    fine = np.linspace(FACE_Y[0], FACE_Y[-1], 145)
+    soft = np.hanning(17)
+    soft /= soft.sum()
+
+    def curve(t):
+        a = np.interp(fine, FACE_Y, t)
+        a = np.convolve(np.pad(a, 8, mode="edge"), soft, "valid")
+        return np.interp(y, fine, a)
+
+    jaw = np.interp(y, [1.446, 1.475, 1.505, 1.565], [F["jaw"], F["jaw"], F["cheek"], 1.0])
+    w = curve(FACE_W) * jaw
+    front, back = curve(FACE_F), curve(FACE_B)
+    cz, h = (front + back) / 2, (front - back) / 2
+    n = 2.4
+    rho = (np.abs(p[:, 0] / w) ** n + np.abs((p[:, 2] - cz) / h) ** n) ** (1 / n)
+    d = (rho - 1) * np.minimum(w, h)
+    bottom = FACE_Y[0] + F["chin_drop"]
+    return smax(d, np.maximum(bottom - y, y - FACE_Y[-1]), 0.006)
+
+
 def head_base(p):
     d = ellipsoid(p, V(0, 1.563, -0.012), V(0.083, 0.096, 0.096))
-    d = smin(d, ellipsoid(p, V(0, 1.524, 0.010), V(0.075, 0.076, 0.071)), 0.028)
+    d = smin(d, lower_face(p), 0.014)
+    for s in (-1, 1):  # open the eyes, then wrap soft lids round the eyeballs
+        d = smax(d, -np.maximum(eye_opening(p, s), EYE[s][2] - p[:, 2]), 0.004)
     for s in (-1, 1):
-        d = smin(d, cone(p, V(s * 0.052, 1.497, 0.000), V(s * 0.012, 1.461, 0.050), 0.021, 0.014), 0.026)
-        d = smin(d, ellipsoid(p, V(s * 0.042, 1.501, 0.048), V(0.032, 0.027, 0.029)), 0.024)
-    d = smin(d, ellipsoid(p, V(0, 1.4615, 0.052), V(0.023, 0.015, 0.016)), 0.018)
-    d = smin(d, ellipsoid(p, V(0, 1.478, 0.062), V(0.027, 0.018, 0.019)), 0.014)
-    for s in (-1, 1):  # sockets, then lids wrapped round the eyeballs
-        d = smax(d, -ellipsoid(p, V(s * 0.0405, 1.532, 0.095), V(0.033, 0.025, 0.027)), 0.017)
-    for s in (-1, 1):
-        shell = np.abs(length(p - EYE[s]) - (EYE_R + 0.0021)) - 0.0021
+        shell = np.abs(length(p - EYE[s]) - (EYE_R + 0.0019)) - 0.0019
         lid = np.maximum(shell, EYE[s][2] - p[:, 2])
         lid = np.maximum(lid, -eye_opening(p, s))
-        d = smin(d, lid, 0.0055)
+        d = smin(d, lid, 0.0085)
     # nose
-    d = smin(d, cone(p, V(0, 1.526, 0.069), V(0, 1.505, 0.0875), 0.0048, 0.0068), 0.012)
+    d = smin(d, cone(p, V(0, 1.526, 0.069), V(0, F["tip_y"], 0.0875), F["bridge"], F["tip"]), 0.012)
     for s in (-1, 1):
-        d = smin(d, sphere(p, V(s * 0.0066, 1.502, 0.0815), 0.0048), 0.006)
+        d = smin(d, sphere(p, V(s * F["tip"] * 0.97, F["tip_y"] - 0.003, 0.0815), F["nostril"]), 0.006)
         ear = ellipsoid(p, V(s * 0.084, 1.522, -0.014), V(0.009, 0.027, 0.018))
         ear = smax(ear, -ellipsoid(p, V(s * 0.093, 1.522, -0.010), V(0.007, 0.017, 0.010)), 0.004)
         d = smin(d, ear, 0.006)
@@ -310,22 +366,17 @@ def head_base(p):
     return d
 
 
-MOUTH_W = 0.0220
+MOUTH_W = F["mouth_w"]
 
 
 def mouth_line(x):
     """Where the lips meet: corners turned up."""
     t = x / MOUTH_W
-    return 1.4752 + 0.0078 * t * t
+    return F["mouth_y"] + F["smile"] * t * t + F["smirk"] * np.clip(t, 0, 1) ** 2
 
 
 def head_sdf(p):
-    d = head_base(p)
-    for s in (-1, 1):  # little dimples at the corners
-        c = V(s * (MOUTH_W + 0.0028), mouth_line(MOUTH_W) + 0.0008, 0.0)
-        c[2] = 0.0735
-        d = smax(d, -sphere(p, c, 0.0030), 0.004)
-    return d
+    return head_base(p)
 
 
 # ------------------------------------------------------------------ torso
@@ -600,9 +651,10 @@ def build():
     print("sculpting", flush=True)
 
     # --- head
-    hm = mesh(head_sdf, (-0.14, 1.29, -0.12), (0.14, 1.67, 0.115), 0.0015, 90000, "head", 0.00035, 70)
+    hm = mesh(head_sdf, (-0.14, 1.29, -0.12), (0.14, 1.67, 0.115), 0.0011, 150000, "head", 0.0002, 80)
+    hm = (taubin(*hm, 8), hm[1])
     freckles = []
-    for _ in range(44):
+    for _ in range(F["freckles"]):
         x = RNG.normal(0, 0.030)
         y = 1.503 + RNG.normal(0, 0.006)
         if abs(x) < 0.050:
@@ -611,19 +663,23 @@ def build():
     def col_head(v, n):
         c = paint(v, n, "d88f7e", "f2b996", "ffdab8", (0.014, 0.034, 0.018), 0.032, 0.007, 1)
         for s in (-1, 1):
-            c = mix(c, rgb("ec6f73")[None], 0.46 * blob(v, V(s * 0.050, 1.497, 0.068), V(0.018, 0.012, 0.022)))
+            c = mix(c, rgb("ec6f73")[None], F["blush"] * blob(v, V(s * 0.050, 1.497, 0.068), V(0.018, 0.012, 0.022)))
             c = mix(c, rgb("e0736b")[None], 0.45 * blob(v, V(s * 0.090, 1.522, -0.008), V(0.012, 0.022, 0.016)))
             c = mix(c, rgb("a85a63")[None], 0.14 * blob(v, V(s * 0.038, 1.555, 0.078), V(0.023, 0.007, 0.014)))
             u, w = eye_frame(v, s)
             k = np.clip(1 - (u / EYE_W) ** 2, 0, 1)
             front = v[:, 2] > EYE[s][2] + 0.008
-            liner = front & (u > -EYE_W * 0.6) & (np.abs(u) < EYE_W) & (w > EYE_TOP * k - 0.001) & (w < EYE_TOP * k + 0.0018)
-            c[liner] = c[liner] * 0.3 + rgb("5a2c2c") * 0.7
+            off = w - EYE_TOP * k - 0.0004  # soft upper liner, fading towards the inner corner
+            liner = np.exp(-(off / 0.0014) ** 2) * front * step(EYE_W * 1.02, EYE_W * 0.85, np.abs(u)) * step(-EYE_W * 0.75, -EYE_W * 0.25, u)
+            c = mix(c, rgb("6a3634")[None], 0.65 * liner)
             c = mix(c, rgb("b86a66")[None], 0.35 * blob(v, V(s * 0.0046, 1.4978, 0.0845), V(0.0020, 0.0013, 0.004)))
         c = mix(c, rgb("e2776a")[None], 0.42 * blob(v, V(0, 1.505, 0.095), V(0.010, 0.009, 0.013)))
         c = mix(c, rgb("ffdcb8")[None], 0.40 * blob(v, V(0, 1.520, 0.082), V(0.0035, 0.011, 0.012)))
+        for side in (-1, 1):
+            corner = V(side * (MOUTH_W + 0.0016), mouth_line(MOUTH_W) + 0.0006, 0.072)
+            c = mix(c, rgb("c4706a")[None], 0.5 * blob(v, corner, V(0.0022, 0.0022, 0.012)))
         for fk in freckles:
-            c = mix(c, rgb("b56e56")[None], 0.24 * blob(v, fk, 0.00135))
+            c = mix(c, rgb("b56e56")[None], F["freckle_strength"] * blob(v, fk, 0.00135))
         return c
 
     add("head", hm, col_head, 0.34)
@@ -688,8 +744,8 @@ def build():
         pts, rad = [], []
         for t in np.linspace(0, 1, 9):
             x = s * (0.0165 + 0.042 * t)
-            y = 1.5685 + 0.0064 * np.sin(np.pi * min(t * 0.78, 1)) - 0.0042 * t ** 3 + lift * 0.75 * np.sin(np.pi * t * 0.9)
-            r = 0.0029 * (1 - 0.68 * t ** 1.6)
+            y = F["brow_y"] + F["brow_arch"] * np.sin(np.pi * min(t * 0.78, 1)) - F["brow_drop"] * t ** 3 + lift * 0.75 * np.sin(np.pi * t * 0.9)
+            r = F["brow_r"] * (1 - 0.68 * t ** 1.6)
             pts.append(V(x, y, surface_z(head_sdf, x, y) - r * 0.25))
             rad.append(r)
         xs = sorted((s * 0.008, s * 0.068))
@@ -704,12 +760,12 @@ def build():
         R = EYE_R + 0.0046
         for u in np.linspace(-EYE_W * 0.68, EYE_W * 0.98, 11):
             w = EYE_TOP * (1 - (u / EYE_W) ** 2) + 0.0005
-            dy = w + 0.11 * u
+            dy = w + F["tilt"] * u
             z = EYE[s][2] + np.sqrt(max(R * R - u * u - dy * dy, 1e-8))
             pts.append(V(EYE[s][0] + s * u, EYE[s][1] + dy, z))
-            rad.append(0.0004 + 0.0019 * np.clip((u + EYE_W * 0.68) / (1.5 * EYE_W), 0, 1))
+            rad.append(0.0004 + 0.0019 * F["lash"] * np.clip((u + EYE_W * 0.68) / (1.5 * EYE_W), 0, 1))
         last = pts[-1]
-        pts.append(last + V(s * 0.0038, 0.0030, -0.0022))
+        pts.append(last + V(s * 0.0038, 0.0030, -0.0022) * F["flick"])
         rad.append(0.0003)
         lo = np.min(pts, 0) - 0.004
         hi = np.max(pts, 0) + 0.004
@@ -722,10 +778,10 @@ def build():
         for x in np.linspace(-MOUTH_W, MOUTH_W, 23):
             k = max(1 - (x / (MOUTH_W * 1.02)) ** 2, 0)
             if kind == "up":
-                r = 0.0006 + 0.0027 * k ** 0.9
+                r = 0.0006 + 0.0027 * F["lip_up"] * k ** 0.9
                 y = mouth_line(x) + r * 0.66 + 0.0008 * np.exp(-((abs(x) - 0.0055) / 0.004) ** 2) - 0.0006 * np.exp(-(x / 0.003) ** 2)
             else:
-                r = 0.0006 + 0.0037 * k
+                r = 0.0006 + 0.0037 * F["lip_low"] * k
                 y = mouth_line(x) - r * 0.70
             pts.append(V(x, y, surface_z(head_base, x, y) - r * 0.42))
             rad.append(r)
@@ -877,7 +933,7 @@ def build():
         fc = np.array(fc, np.int64)
         th_of = np.array(th_of, np.float32)
 
-        def col(v_, n, th=th_of / 1.09):
+        def col(v_, n, th=th_of / F["iris"]):
             d = v_ - EYE[s]
             ix, iy = d @ side / EYE_R, d @ up_ / EYE_R
             c = np.tile(rgb("f3e9e3"), (len(v_), 1))
