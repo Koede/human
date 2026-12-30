@@ -1,12 +1,14 @@
-# Painterly figure
+# Anime figure
 
-An original, stylized young woman in a painterly, hand-sculpted style, standing in an A-pose (about 1.63 m).
+An original young woman in a cel-shaded anime style, standing in an A-pose (about 1.63 m).
+
+The model holds flat vertex colours and softened shading normals. The cel shading and ink outlines are drawn by `index.html`; another tool needs its own toon shader to get the same look. The earlier painterly, hand-sculpted version is in git at commit `c4224d9`.
 
 | File | What it is |
 | --- | --- |
-| `character.glb` | The model: separate named parts, colour painted into vertex colours, about 897k triangles (22 MB) |
+| `character.glb` | The model: separate named parts, colour stored as vertex colours, about 839k triangles (21 MB) |
 | `sculpt.py` | Rebuilds the model from scratch. Shapes, colours and proportions are all edited here |
-| `index.html` | Turntable viewer (paint, clay and outline modes) |
+| `index.html` | Turntable viewer (cel shading with outlines, soft light and clay modes) |
 | `renders/` | Turnaround sheet, face close-up and face options |
 
 Rebuild:
