@@ -50,6 +50,21 @@ def vnoise(p, k=0):
     return out * 2 - 1
 
 
+def vnoise(p, k=0):
+    """Smooth value noise in [-1, 1]."""
+    i = np.floor(p).astype(np.int64)
+    f = p - i
+    f = f * f * (3 - 2 * f)
+    out = 0
+    for dx in (0, 1):
+        for dy in (0, 1):
+            for dz in (0, 1):
+                w = ((f[:, 0] if dx else 1 - f[:, 0]) * (f[:, 1] if dy else 1 - f[:, 1])
+                     * (f[:, 2] if dz else 1 - f[:, 2]))
+                out = out + w * _hash(i[:, 0] + dx, i[:, 1] + dy, i[:, 2] + dz, k)
+    return out * 2 - 1
+
+
 def dabs(p, size, seed=0):
     """Brush dabs: one random RGB-like triple per jittered cell, domain warped."""
     q = p / V(*size)
@@ -158,6 +173,7 @@ GRIDS = []
 
 
 def mesh(f, lo, hi, vox, tris, name, lumpy=0.0, lumpy_freq=50.0, occlude=True):
+    lumpy = 0.0  # anime wants clean surfaces: no hand-worked ripple
     lo, hi = V(*lo), V(*hi)
     n = np.ceil((hi - lo) / vox).astype(int) + 1
     axes = [lo[i] + np.arange(n[i], dtype=np.float32) * vox for i in range(3)]
@@ -240,27 +256,30 @@ def mix(a, b, t):
     return a * (1 - t) + b * t
 
 
-def paint(v, n, shadow, base, light, stroke=(0.012, 0.018, 0.012), rough=0.22, hue=0.035, seed=0):
-    a_ = 0.62  # brush held at a slant
-    vr = v @ np.array([[np.cos(a_), np.sin(a_), 0], [-np.sin(a_), np.cos(a_), 0], [0, 0, 1]], np.float32)
+def flat(c, count, punch=1.12):
+    """One clean colour, a touch more saturated: light and shadow belong to the cel shader."""
+    lum = c @ V(0.30, 0.59, 0.11)
+    return np.tile(np.clip(lum + (c - lum) * punch, 0, 1).astype(np.float32), (count, 1))
 
-    def soft(size, sd):  # average three offset lookups so dab edges blend like wet paint
-        j = V(*size) * 0.17
-        return (dabs(vr, size, sd) + dabs(vr + j, size, sd) + dabs(vr - j * V(1, -1, 1), size, sd)) / 3
 
-    d1 = soft(stroke, seed)
-    d2 = soft(tuple(k * 0.45 for k in stroke), seed + 40)
-    t = 0.45 * (n @ LIGHT) + 0.45 * n[:, 1] + 0.17 + rough * d1[:, 0] + rough * 0.45 * d2[:, 0]
-    c = mix(rgb(shadow)[None], rgb(base)[None], step(-0.45, 0.2, t))
-    c = mix(c, rgb(light)[None], step(0.55, 0.98, t))
-    c = c * (1 + hue * d1 + hue * 0.5 * d2)
-    c = c + np.clip(-n[:, 1], 0, 1)[:, None] * V(0.07, 0.025, 0.0)  # warm bounce light
-    return c
+def paint(v, n, shadow, base, light, stroke=None, rough=0.0, hue=0.0, seed=0):
+    return flat(rgb(base), len(v))
+
+
+def smooth_normals(n, f, rounds=10):
+    """Even out shading only (the shape is untouched): cel shadows show every tiny facet."""
+    e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    for _ in range(rounds):
+        acc_ = n.copy()
+        np.add.at(acc_, e[:, 0], n[e[:, 1]])
+        np.add.at(acc_, e[:, 1], n[e[:, 0]])
+        n = acc_ / np.maximum(np.linalg.norm(acc_, axis=1)[:, None], 1e-12)
+    return n
 
 
 def shade_ao(c, v, n, strength=1.0):
     ao = occlusion(v, n)
-    return mix(c, c * V(0.62, 0.42, 0.55), (1 - ao) * strength)
+    return mix(c, c * V(0.62, 0.42, 0.55), (1 - ao) * strength * 0.2)
 
 
 def blob(v, c, s):
@@ -308,9 +327,16 @@ FACES = {
 }
 FACE_ID = os.environ.get("FACE", "C")
 F = {**FACE_BASE, **FACES[FACE_ID]}
+# anime drawing rules on top of whichever face is picked: tall eyes, hardly any nose, small mouth, pointed chin
+for key, k in dict(eye_r=1.10, eye_x=1.02, eye_w=1.09, eye_top=1.36, eye_bot=1.30, bridge=0.55, tip=0.60,
+                   nostril=0.30, mouth_w=0.78, lip_up=0.35, lip_low=0.45, brow_r=0.68, jaw=0.90).items():
+    F[key] *= k
+F["brow_y"] += 0.0075
+F["chin_fwd"] += 0.0016
+F["freckles"] = 0
 
 EYE_R = F["eye_r"]
-EYE = {s: V(s * F["eye_x"], 1.531, 0.0) for s in (-1, 1)}  # depth comes from the face
+EYE = {s: V(s * F["eye_x"], 1.528, 0.0) for s in (-1, 1)}  # depth comes from the face
 EYE_W, EYE_TOP, EYE_BOT = F["eye_w"], F["eye_top"], F["eye_bot"]
 
 
@@ -536,7 +562,7 @@ def jacket_body(p):
     front = np.maximum(np.abs(p[:, 0]) - jacket_opening(y), -p[:, 2])
     d = smax(d, -front, 0.005)
     neck = np.maximum(np.sqrt(p[:, 0] ** 2 + (p[:, 2] + 0.014) ** 2) - 0.056, 1.345 - y)
-    return smax(d, -neck, 0.006).astype(np.float32)
+    return smax(d, -neck, 0.011).astype(np.float32)
 
 
 def triangle2d(x, y, pts):
@@ -555,25 +581,11 @@ def triangle2d(x, y, pts):
     return d
 
 
-def cloth_paint(v, n, shadow, base, light, stroke=(0.016, 0.055, 0.018), rough=0.11, value=0.045, seed=0):
-    """Broad brush strokes in value only; paint() shifts R, G and B apart, which looks tie-dyed on cloth."""
-    a = 0.62
-    vr = v @ np.array([[np.cos(a), np.sin(a), 0], [-np.sin(a), np.cos(a), 0], [0, 0, 1]], np.float32)
-
-    def soft(size, sd):
-        j = V(*size) * 0.20
-        return (dabs(vr, size, sd) + dabs(vr + j, size, sd) + dabs(vr - j * V(1, -1, 1), size, sd))[:, 0] / 3
-
-    d1 = soft(stroke, seed)
-    d2 = soft(tuple(k * 0.5 for k in stroke), seed + 40)
-    t = 0.40 * (n @ LIGHT) + 0.22 * n[:, 1] + 0.22 + rough * d1
-    c = mix(rgb(shadow)[None], rgb(base)[None], step(-0.40, 0.30, t))
-    c = mix(c, rgb(light)[None], step(0.38, 1.0, t))
-    c = c * (1 + value * d1 + value * 0.6 * d2)[:, None] + d2[:, None] * V(0.010, 0.002, -0.008)
-    return c + np.clip(-n[:, 1], 0, 1)[:, None] * V(0.05, 0.018, 0.0)
+def cloth_paint(v, n, shadow, base, light, stroke=None, rough=0.0, value=0.0, seed=0):
+    return flat(rgb(base), len(v))
 
 
-COLLAR = [(0.044, 1.383), (0.114, 1.350), (0.067, 1.294)]
+COLLAR = [(0.062, 1.377), (0.114, 1.350), (0.067, 1.294)]
 
 
 def collar_sdf(p, t):
@@ -921,6 +933,19 @@ def hair_locks():
          (0.101, 1.525, -0.070), (0.096, 1.478, -0.072), (0.102, 1.447, -0.074), (0.114, 1.426, -0.078),
          (0.127, 1.425, -0.078)], 0.020, 1.05)
 
+    # anime bangs: pointed clumps falling from the parting over the forehead
+    def brow(x, y, off):
+        z = -0.012 + 0.096 * np.sqrt(max(1 - (x / 0.085) ** 2 - ((y - 1.563) / 0.098) ** 2, 0.04))
+        return (x, y, z + off)
+
+    for path, width, tint in (
+            (((0.030, 1.660), (0.004, 1.638), (-0.022, 1.608), (-0.034, 1.578), (-0.036, 1.553)), 0.0150, 1.02),
+            (((0.033, 1.660), (0.018, 1.636), (0.004, 1.606), (-0.005, 1.576), (-0.011, 1.549)), 0.0125, 0.96),
+            (((0.037, 1.660), (0.034, 1.634), (0.027, 1.606), (0.021, 1.584), (0.014, 1.562)), 0.0105, 1.04),
+            (((0.042, 1.660), (0.054, 1.634), (0.062, 1.604), (0.063, 1.574), (0.058, 1.548)), 0.0120, 0.98),
+            (((0.026, 1.661), (-0.020, 1.640), (-0.050, 1.608), (-0.064, 1.572), (-0.067, 1.530)), 0.0160, 0.97)):
+        add([brow(x, y, 0.010 - 0.0008 * i) for i, (x, y) in enumerate(path)], width, tint)
+
     # two fine strands lying on top, ends flicking free
     for th, tip, tint in ((-112, 1.455, 1.14), (140, 1.452, 1.12)):
         side = 1 if th > 0 else -1
@@ -929,7 +954,7 @@ def hair_locks():
     return L
 
 
-def lock_mesh(ctrl, width, rows=72, cols=19):
+def lock_mesh(ctrl, width, rows=96, cols=17):
     """One lock: a flat, grooved ribbon that swells from the root and ends in a soft, rounded flick."""
     Q = spline(ctrl, 300).astype(np.float64)
     arc = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))])
@@ -937,9 +962,9 @@ def lock_mesh(ctrl, width, rows=72, cols=19):
     P = np.stack([np.interp(t * arc[-1], arc, Q[:, k]) for k in range(3)], 1)
     w = width * (0.30 + 0.70 * np.sin(np.pi / 2 * np.clip(t / 0.30, 0, 1))) \
         * (1 - 0.72 * np.clip((t - 0.50) / 0.50, 0, 1) ** 1.7)
-    end = max(1.25 * width, 0.009)  # length of the rounded end
+    end = max(1.9 * width, 0.019)  # length of the pointed end
     u = np.clip((1 - t) * arc[-1] / end, 0, 1)
-    w = w * np.sqrt(u * (2 - u)) + 0.0002
+    w = w * u ** 0.75 + 0.0003
     T = np.gradient(P, axis=0)
     T /= np.linalg.norm(T, axis=1)[:, None]
     O = np.stack([P[:, 0], np.maximum(P[:, 1] - 1.555, 0) * 1.3, P[:, 2] - HC[2]], 1)
@@ -953,7 +978,7 @@ def lock_mesh(ctrl, width, rows=72, cols=19):
     groove = np.exp(-((A - 0.40) / 0.11) ** 2) + np.exp(-((A + 0.34) / 0.11) ** 2)
     groove = groove * np.clip((0.82 - t) / 0.22, 0, 1)[:, None]
     thick = ((0.30 * w + 0.0006) * (1 - 0.45 * step(0.70, 1.0, t)))[:, None]  # thin flicks
-    lift = np.where(outer[None], thick * edge[None] * (1 - 0.20 * groove), -0.38 * thick * edge[None])
+    lift = np.where(outer[None], thick * edge[None] * (1 - 0.08 * groove), -0.38 * thick * edge[None])
     lift = lift - (A * w[:, None]) ** 2 / 0.19  # curl the edges in, to hug the head
     V_ = P[:, None] + B[:, None] * (A * w[:, None])[..., None] + O[:, None] * lift[..., None]
     m = len(A)
@@ -1010,32 +1035,25 @@ def build():
             freckles.append(V(x, y, surface_z(head_sdf, x, y)))
 
     def col_head(v, n):
-        c = paint(v, n, "d88f7e", "f2b996", "ffdab8", (0.014, 0.034, 0.018), 0.032, 0.007, 1)
+        c = paint(v, n, "d88f7e", "fbd0b4", "ffdab8")
+        front = v[:, 2] > 0.035
         for s in (-1, 1):
-            c = mix(c, rgb("ec6f73")[None], F["blush"] * blob(v, V(s * 0.050, 1.497, 0.068), V(0.018, 0.012, 0.022)))
-            c = mix(c, rgb("e0736b")[None], 0.45 * blob(v, V(s * 0.090, 1.522, -0.008), V(0.012, 0.022, 0.016)))
-            c = mix(c, rgb("a85a63")[None], 0.14 * blob(v, V(s * 0.038, 1.555, 0.078), V(0.023, 0.007, 0.014)))
-            u, w = eye_frame(v, s)
-            k = np.clip(1 - (u / EYE_W) ** 2, 0, 1)
-            front = v[:, 2] > 0.035
-            off = w - EYE_TOP * k - 0.0004  # soft upper liner, fading towards the inner corner
-            liner = np.exp(-(off / 0.0014) ** 2) * front * step(EYE_W * 1.02, EYE_W * 0.85, np.abs(u)) * step(-EYE_W * 0.75, -EYE_W * 0.25, u)
-            c = mix(c, rgb("6a3634")[None], 0.65 * liner)
-            crease = np.exp(-((w - EYE_TOP * k - 0.0058) / 0.0020) ** 2) * front * step(EYE_W * 1.0, EYE_W * 0.55, np.abs(u))
-            c = mix(c, rgb("b06a60")[None], 0.26 * crease)
-            c = mix(c, rgb("b86a66")[None], 0.35 * blob(v, V(s * 0.0046, 1.4978, 0.0845), V(0.0020, 0.0013, 0.004)))
-        c = mix(c, rgb("e2776a")[None], 0.42 * blob(v, V(0, 1.505, 0.095), V(0.010, 0.009, 0.013)))
-        c = mix(c, rgb("ffdcb8")[None], 0.40 * blob(v, V(0, 1.520, 0.082), V(0.0035, 0.011, 0.012)))
-        for side in (-1, 1):  # soft planes either side of the bridge
-            c = mix(c, rgb("c98274")[None], 0.30 * blob(v, V(side * 0.0085, 1.520, 0.080), V(0.0032, 0.014, 0.016)))
-        c = mix(c, rgb("f0b290")[None], 0.55 * blob(v, V(0, 1.440, 0.040), V(0.034, 0.010, 0.040)))
-        for side in (-1, 1):
-            corner = V(side * (MOUTH_W + 0.0016), mouth_line(MOUTH_W) + 0.0006, 0.072)
-            deep = 0.75 if side > 0 and F["smirk"] else 0.18
-            c = mix(c, rgb("b85a58")[None], deep * blob(v, corner, V(0.0019, 0.0030, 0.012)))
-        for fk in freckles:
-            c = mix(c, rgb("b56e56")[None], F["freckle_strength"] * blob(v, fk, 0.00135))
-        return c
+            cheek = blob(v, V(s * 0.049, 1.497, 0.068), V(0.015, 0.008, 0.022))
+            c = mix(c, rgb("ff8a8a")[None], 0.75 * F["blush"] * cheek)
+            for dx in (-0.0075, 0.0, 0.0075):  # little slanted blush strokes
+                u = v[:, 0] - (s * 0.049 + dx)
+                w = v[:, 1] - 1.497
+                across = u - 0.55 * w
+                c = mix(c, rgb("e8686c")[None], 0.55 * np.exp(-(across / 0.0008) ** 2 - (w / 0.0042) ** 4) * front)
+            c = mix(c, rgb("f2a392")[None], 0.55 * blob(v, V(s * 0.090, 1.522, -0.008), V(0.010, 0.019, 0.014)))
+            ring_r = np.sqrt(((v[:, 2] + 0.012) / 0.0085) ** 2 + ((v[:, 1] - 1.523) / 0.0165) ** 2)
+            inner = np.exp(-((ring_r - 1) / 0.13) ** 2) * step(-0.020, -0.012, v[:, 2]) * (s * v[:, 0] > 0.078)
+            c = mix(c, rgb("c46a5e")[None], 0.85 * inner)
+        c = mix(c, rgb("d9807a")[None], 0.85 * blob(v, V(0.0016, F["tip_y"] - 0.0042, 0.088), V(0.0030, 0.0012, 0.020)))
+        c = mix(c, rgb("ffe6d6")[None], 0.8 * blob(v, V(-0.0014, F["tip_y"] + 0.0025, 0.090), V(0.0018, 0.0022, 0.020)))
+        # the one hard shadow every anime neck has
+        neck = step(1.424, 1.428, v[:, 1] - 0.42 * np.abs(v[:, 0])) * step(1.462, 1.452, v[:, 1]) * step(0.044, 0.030, v[:, 2])
+        return mix(c, rgb("e59e92")[None], 0.85 * neck)
 
     add("head", hm, col_head, 0.34)
 
@@ -1045,7 +1063,7 @@ def build():
         k = np.clip(1 - (us / EYE_W) ** 2, 0, 1)
         for top in (True, False):  # both rims taper to meet in the corners
             v_ = EYE_TOP * k + 0.0009 * np.sqrt(k) if top else -EYE_BOT * k - 0.0006 * np.sqrt(k)
-            r = 0.0007 + 0.0015 * np.sqrt(k) if top else 0.0007 + 0.0006 * np.sqrt(k)
+            r = 0.0006 + 0.0010 * np.sqrt(k) if top else 0.0006 + 0.0004 * np.sqrt(k)
             pts = [lid_point(s, u, h, -0.0010 if top else -0.0011) for u, h in zip(us, v_)]
             add("lid", sweep(pts, r, r * 0.7, 90, 16), col_head, 0.34)
 
@@ -1054,8 +1072,7 @@ def build():
         f, nails, knuckles, curl = arm_sdf(s)
         lo = (min(s * 0.20, s * 0.41), 0.73, -0.07)
         hi = (max(s * 0.20, s * 0.41), 1.13, 0.08)
-        # no decimation: it leaves slivers that read as pimples on forms as thin as fingers
-        av, af = mesh(f, lo, hi, 0.0014, 200000, label + " arm")
+        av, af = mesh(f, lo, hi, 0.0014, 50000, label + " arm")
         av = taubin(av, af, 14)
         skin_n, place = len(av), []
         for nail in nails:
@@ -1065,7 +1082,7 @@ def build():
             place.append(uw)
 
         def col_arm(v, n, knuckles=knuckles, curl=curl, nails=nails, skin_n=skin_n, place=np.concatenate(place)):
-            c = paint(v, n, "d18876", "eeb291", "ffd6b2", (0.016, 0.045, 0.018), 0.022, 0.004, 2)
+            c = paint(v, n, "d18876", "fbd0b4", "ffd6b2")
             for tip, *_ in nails:
                 c = mix(c, rgb("e58f80")[None], 0.20 * blob(v, tip, 0.010))
             for k in knuckles:
@@ -1090,10 +1107,7 @@ def build():
         return (m / length(m)[:, None]).astype(np.float32)
 
     def col_cap(v, n):
-        c = paint(v, soft_normal(v, n), "5c261f", "8c422c", "c4743f", (0.012, 0.085, 0.012), 0.0, 0.0, 5)
-        sweep = np.arctan2(v[:, 1] - 1.55, v[:, 0] - 0.035)  # strands fan out from the parting
-        lines = vnoise(np.stack([sweep * 38, v[:, 2] * 25, sweep * 0], 1).astype(np.float32), 9)
-        return c * (1 + 0.16 * lines)[:, None]
+        return paint(v, n, "5c261f", "8f3a28", "c4743f")
 
     add("hair", cap, col_cap, 0.3)
 
@@ -1110,17 +1124,21 @@ def build():
 
     def col_hair(v, n):
         t, a, outer, groove = attrs.T
-        tint, seed = tints[:, 0], tints[:, 1]
-        c = paint(v, soft_normal(v, n), "5c261f", "95472f", "dc8c4e", (0.012, 0.085, 0.012), 0.05, 0.02, 5)
-        c *= (1 + (tint - 1) * 1.1)[:, None]
-        strands = vnoise(np.stack([a * 7 + seed, t * 1.6, seed * 0.3], 1).astype(np.float32), 9)
-        c *= (1 + 0.13 * strands)[:, None]
-        c = mix(c, rgb("451c1d")[None], 0.45 * step(0.22, 0.0, t))
-        c = mix(c, rgb("d07a3e")[None], 0.34 * step(0.55, 1.0, t))
-        c *= (1 - 0.14 * step(0.65, 1.0, np.abs(a)) - 0.17 * groove * outer)[:, None]
-        band = np.exp(-((v[:, 1] - 1.628 + 0.012 * a * a) / 0.011) ** 2) * outer
-        c = mix(c, rgb("f0a860")[None], 0.72 * band * step(-0.55, 0.35, strands) * np.clip(n @ LIGHT + 0.35, 0, 1))
-        return c * np.where(outer[:, None] > 0.5, 1.0, V(0.70, 0.60, 0.62))
+        tint = tints[:, 0]
+        c = paint(v, n, "5c261f", "b04a2a", "dc8c4e")
+        c *= (1 + (tint - 1) * 0.6)[:, None]
+        c = mix(c, rgb("74282a")[None], 0.75 * step(0.30, 0.04, t))  # darker under the parting
+        c = mix(c, rgb("8c3026")[None], 0.55 * groove * outer)  # inked strand lines
+        c = mix(c, rgb("d8683a")[None], 0.45 * step(0.62, 1.0, t))
+        # the "angel ring": a jagged band of shine round the crown
+        ang = np.arctan2(v[:, 0], v[:, 2] + 0.012)
+        # each clump carries its own point of light, dipping down its middle
+        above = v[:, 1] - 1.625
+        dip = 0.0022 + 0.0100 * np.clip(1 - np.abs(a) / 0.85, 0, 1) ** 1.8
+        gaps = np.abs((ang * 5 / np.pi + 0.55) % 2 - 1)
+        ring_ = step(0.0040, 0.0020, above) * step(-dip - 0.0012, -dip + 0.0012, above) * step(0.08, 0.30, gaps) * outer
+        c = mix(c, rgb("ffb676")[None], 0.92 * ring_)
+        return c * np.where(outer[:, None] > 0.5, 1.0, V(0.62, 0.50, 0.60))
 
     add("hair", (np.vstack(verts), np.vstack(faces)), col_hair, 0.2)
 
@@ -1154,19 +1172,29 @@ def build():
         half = F["brow_r"] * (1 - 0.84 * t ** 1.25)
         z = face_z(x, y) + 0.0005
         add("brow", sweep(np.stack([x, y, z], 1), half, 0.0007 + 0.0011 * (1 - t), 90, 18, 0.11),
-            lambda v, n: paint(v, n, "4f2218", "7e3b24", "a25a36", (0.006, 0.008, 0.006), 0.06, 0.015, 6), 0.0)
+            lambda v, n: paint(v, n, "4f2218", "6e2c1e", "a25a36"), 0.0)
 
-    # --- upper lashes with a flick
+    # --- anime lashes: one heavy upper line with spikes, a short lower stroke, a fine crease
+    def ink(colour):
+        return lambda v, n: np.tile(rgb(colour), (len(v), 1))
+
     for s in (-1, 1):
-        pts, rad = [], []
-        for u in np.linspace(-EYE_W * 0.68, EYE_W * 0.98, 13):
-            pts.append(lid_point(s, u, EYE_TOP * max(1 - (u / EYE_W) ** 2, 0) - 0.0006, 0.0017))
-            rad.append(0.0004 + 0.0017 * F["lash"] * np.clip((u + EYE_W * 0.68) / (1.5 * EYE_W), 0, 1))
-        pts.append(lid_point(s, EYE_W + 0.0016 * F["flick"], 0.0008 + 0.0012 * F["flick"], 0.0014))
-        rad.append(0.0011)
-        pts.append(lid_point(s, EYE_W + 0.0034 * F["flick"], 0.0016 + 0.0030 * F["flick"], 0.0008))
-        rad.append(0.0003)
-        add("lash", sweep(pts, rad, np.asarray(rad) * 0.8, 100, 16), lambda v, n: np.tile(rgb("3b1c1c"), (len(v), 1)), 0.0)
+        def lid(u, extra, lift=0.0018, top=True):
+            k = max(1 - (u / EYE_W) ** 2, 0)
+            return lid_point(s, u, (EYE_TOP * k if top else -EYE_BOT * k) + extra, lift)
+
+        pts = [lid(u * EYE_W, -0.0001) for u in (-0.94, -0.70, -0.40, -0.05, 0.30, 0.62, 0.86)]
+        pts += [lid(EYE_W * 1.04, 0.0018), lid(EYE_W + 0.0050 * F["flick"], 0.0016 + 0.0042 * F["flick"], 0.0008)]
+        wide = np.array([0.0006, 0.0013, 0.0020, 0.0027, 0.0032, 0.0034, 0.0031, 0.0022, 0.0002]) * (0.6 + 0.4 * F["lash"])
+        add("lash", sweep(pts, wide, wide * 0.40, 110, 16), ink("2e1014"), 0.0)
+        for u0, out, up in ((0.62, 0.0036, 0.0060), (0.82, 0.0054, 0.0036)):  # two spikes
+            spike = [lid(u0 * EYE_W, 0.0008), lid(u0 * EYE_W + out * 0.6, up * 0.62, 0.0016),
+                     lid(u0 * EYE_W + out, up, 0.0012)]
+            add("lash", sweep(spike, [0.0017, 0.0010, 0.0001], [0.0008, 0.0005, 0.0001], 40, 10), ink("2e1014"), 0.0)
+        low = [lid(u * EYE_W, -0.0003, 0.0013, False) for u in (0.18, 0.45, 0.70, 0.90)]
+        add("lash", sweep(low, [0.0002, 0.0007, 0.0009, 0.0002], [0.0002, 0.0004, 0.0005, 0.0002], 50, 10), ink("7a3430"), 0.0)
+        crease = [lid(u * EYE_W, 0.0062, 0.0006) for u in (-0.50, -0.15, 0.20, 0.55, 0.78)]
+        add("lash", sweep(crease, [0.0001, 0.0005, 0.0006, 0.0005, 0.0001], [0.0003] * 5, 60, 10), ink("b0675c"), 0.0)
 
     # --- a soft closed smile
     def lip_curve(kind):
@@ -1191,7 +1219,7 @@ def build():
     lm = mesh(lips_sdf, (-0.030, 1.458, 0.040), (0.030, 1.496, 0.110), 0.0006, 7000, "lips", occlude=False)
 
     def col_lips(v, n):
-        c = paint(v, n, "bd6b6e", "de8581", "f7ada3", (0.005, 0.0035, 0.005), 0.05, 0.012, 7)
+        c = paint(v, n, "bd6b6e", "f4ab9e", "f7ada3")
         line = mouth_line(v[:, 0])
         c[v[:, 1] > line] *= V(0.94, 0.88, 0.89)
         c = mix(c, rgb("8a3842")[None], np.exp(-((v[:, 1] - line) / 0.0008) ** 2))
@@ -1201,7 +1229,7 @@ def build():
 
     # --- clothes
     jf = jacket_sdf_factory()
-    jm = mesh(jf, (-0.33, 0.99, -0.14), (0.33, 1.43, 0.135), 0.0018, 100000, "jacket", 0.00025, 28)
+    jm = mesh(jf, (-0.33, 0.99, -0.14), (0.33, 1.43, 0.135), 0.0018, 70000, "jacket", 0.00025, 28)
     jm = (taubin(*jm, 14), jm[1])
 
     def col_jacket(v, n):
@@ -1212,8 +1240,7 @@ def build():
         on_trim = step(0.0020, 0.0005, trim_sdf(v, t))
         c = mix(c, pale, 0.18 * on_collar + 0.10 * on_trim)
         # a light dragged along the collar's edge so it reads as one clean shape
-        edge = np.minimum(*[np.abs(triangle2d(v[:, 0] * s, v[:, 1], COLLAR)) for s in (-1, 1)])
-        c = mix(c, rgb("b4d3df")[None], 0.30 * on_collar * step(0.0080, 0.0020, edge))
+        # flat lapels: the ink line draws them
         c = mix(c, pale, 0.42 * step(0.0022, 0.0006, cuff_sdf(v)))
         cloth = step(0.030, 0.022, t)
         seam = seam_dist(v)
@@ -1262,7 +1289,7 @@ def build():
         c = mix(c, rgb("979b57")[None], 0.50 * step(0.168, 0.158, y))  # turned-up cuffs
         return c
 
-    add("trousers", tr, col_trousers)
+    add("trousers", tr, col_trousers, 0.0)  # baked shading only muddies flat colour
 
     bm, col_button = button_part(trousers_sdf, 0.0, 1.080, 0.0092)
     add("waist button", bm, col_button, 0.2)
@@ -1336,7 +1363,7 @@ def build():
 
     for s in (-1, 1):
         c0 = V(s * 0.093, 1.4893, -0.006)
-        em = mesh(lambda p: torus(p, c0, V(1, 0, 0.25 * s), 0.0105, 0.0027), c0 - 0.018, c0 + 0.018,
+        em = mesh(lambda p: torus(p, c0, V(1, 0, 0.62 * s), 0.0105, 0.0024), c0 - 0.018, c0 + 0.018,
                   0.0008, 900, "earring", occlude=False)
         add("earring", em, lambda v, n: paint(v, n, "7a4a1e", "e2ad4a", "fff0b0", (0.003,) * 3, 0.25, 0.03, 17), 0.0)
 
@@ -1362,25 +1389,26 @@ def build():
         def col(v_, n):
             u = (v_[:, 0] - EYE[s][0]) * s
             h = v_[:, 1] - EYE[s][1] - F["tilt"] * u
-            dx, dy = v_[:, 0] - cx, v_[:, 1] - cy
-            th = np.sqrt(dx * dx + dy * dy) / ri * 0.575
-            iy = dy / EYE_R
-            c = np.tile(rgb("f3e9e3"), (len(v_), 1))
-            c = mix(c, rgb("c9a7a8")[None], 0.7 * step(0.60, 1.05, np.abs(u) / EYE_W))
-            ang = np.arctan2(dy, dx)
-            fibres = vnoise(np.stack([np.cos(ang) * 14, np.sin(ang) * 14, th * 8], 1).astype(np.float32), 20)
-            iris = mix(rgb("3c2216")[None], rgb("8d5524")[None], step(0.22, 0.46, th))
-            iris = mix(iris, rgb("d99a45")[None], step(0.004, -0.085, iy) * step(0.20, 0.36, th))
-            iris = iris * (1 + 0.22 * fibres[:, None])
-            iris = mix(iris, rgb("23100e")[None], step(0.47, 0.555, th))
-            iris = mix(iris, rgb("120808")[None], step(0.320, 0.285, th))
-            c = mix(c, iris, step(0.592, 0.560, th))
-            top = EYE_TOP * np.clip(1 - (u / EYE_W) ** 2, 0, 1)
-            c = c * (1 - 0.36 * step(top - 0.0065, top, h))[:, None]
-            g = ri / 0.0158
-            for ox, oy, r in ((-0.0054, 0.0046, 0.0033), (0.0050, -0.0048, 0.0015)):
-                d_ = np.sqrt((dx - ox * g) ** 2 + (dy - oy * g) ** 2)
-                c = mix(c, rgb("ffffff")[None], step(r * g + 0.0003, r * g - 0.0003, d_))
+            rx = EYE_W * 0.43
+            ry = min((EYE_TOP + EYE_BOT) * 0.53, rx * 1.32)
+            dx, dy = v_[:, 0] - (EYE[s][0] - s * 0.0008), v_[:, 1] - (EYE[s][1] + 0.0002)
+            q = np.sqrt((dx / rx) ** 2 + (dy / ry) ** 2)
+            k = np.clip(1 - (u / EYE_W) ** 2, 0, 1)
+            c = np.tile(rgb("fffaf8"), (len(v_), 1))
+            iris = mix(rgb("ffc24e")[None], rgb("c8671a")[None], step(-0.55, -0.10, dy / ry))
+            iris = mix(np.broadcast_to(iris, c.shape).copy(), rgb("47180a")[None], step(-0.05, 0.55, dy / ry))
+            glow = step(0.42, 0.56, q) * step(0.86, 0.72, q) * step(-0.28, -0.55, dy / ry)
+            iris = mix(iris, rgb("ffe9a0")[None], 0.85 * glow)
+            pupil = np.sqrt((dx / (rx * 0.44)) ** 2 + ((dy - 0.06 * ry) / (ry * 0.46)) ** 2)
+            iris = mix(iris, rgb("230a06")[None], step(1.08, 0.94, pupil))
+            iris = mix(iris, rgb("2b0d08")[None], step(0.80, 0.88, q))
+            c = mix(c, iris, step(1.02, 0.97, q))
+            top = EYE_TOP * k
+            shade = step(top - 0.0078, top - 0.0060, h)  # hard shadow cast by the upper lash
+            c = c * (1 - shade[:, None] * (1 - V(0.74, 0.68, 0.82)))
+            for ox, oy, ax, ay in ((-0.40, 0.36, 0.30, 0.25), (0.40, -0.46, 0.15, 0.12), (-0.56, -0.02, 0.08, 0.07)):
+                d_ = np.sqrt(((dx - ox * rx) / (ax * rx)) ** 2 + ((dy - oy * ry) / (ay * ry)) ** 2)
+                c = mix(c, rgb("ffffff")[None], step(1.08, 0.92, d_))
             return c
 
         add("eye", (v, fc), col, 0.0)
@@ -1410,6 +1438,16 @@ def build():
             y = v[:, 1]
             v[:, 1] = np.where(y < 0.17, y, np.where(y < 0.90, 0.17 + (y - 0.17) * 0.877, y - 0.09))
         n = normals(v, f)
+        if name in ("jacket", "top", "trousers", "head") or name.endswith(("arm", "shoe")):
+            n = smooth_normals(n, f, 70 if name == "trousers" else 10)
+        if name in ("head", "lid", "lips", "hair"):
+            y = v[:, 1] + 0.09  # height before the legs were shortened
+            h = (v - V(0, 1.47 - 0.09, -0.07)) * V(1, 0.35, 1)
+            h /= np.maximum(length(h)[:, None], 1e-9)
+            w = (0.45 if name == "hair" else 0.78 * step(1.318, 1.345, y))
+            w = np.broadcast_to(w, (len(v),))[:, None]
+            n = n * (1 - w) + h * w
+            n /= np.maximum(length(n)[:, None], 1e-9)
         out.append((name, v, n.astype(np.float32), np.clip(c, 0, 1), f))
     return out
 

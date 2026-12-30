@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Painterly figure</title>
-<meta name="claude:search" content="A 3D turntable of an original stylized woman with painterly, hand-sculpted looks. Drag to rotate, scroll to zoom, jump to front, three-quarter, side, back and face views, and switch between paint, bare clay and chunky outlines. Light neutral studio backdrop.">
+<title>Anime figure</title>
+<meta name="claude:search" content="A 3D turntable of an original anime-style young woman, cel shaded with ink outlines. Drag to rotate, scroll to zoom, jump to front, three-quarter, side, back and face views, and switch soft light, bare clay and outlines. Light neutral studio backdrop.">
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#d9d5d0;font:14px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:#222}
   canvas{display:block;touch-action:none;cursor:grab}
@@ -27,8 +27,9 @@
   <button type="button" data-view="face">Face</button>
   <button type="button" data-view="hand">Hand</button>
   <span class="sep"></span>
+  <button type="button" id="soft" aria-pressed="false">Soft light</button>
   <button type="button" id="clay" aria-pressed="false">Clay</button>
-  <button type="button" id="line" aria-pressed="false">Outlines</button>
+  <button type="button" id="line" aria-pressed="true">Outlines</button>
   <button type="button" id="spin" aria-pressed="false">Spin</button>
 </div>
 <script type="module">
@@ -58,22 +59,42 @@ const floor = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.55),
   new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false }));
 floor.rotation.x = -Math.PI / 2; floor.position.y = 0.001; scene.add(floor);
 
-const painted = new THREE.MeshLambertMaterial({ vertexColors: true });
-const clayMat = new THREE.MeshStandardMaterial({ color: '#b9a99c', roughness: 0.85 });
-const glint = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-const lineMat = new THREE.ShaderMaterial({
-  side: THREE.BackSide,
-  vertexShader: 'void main(){ vec4 mv=modelViewMatrix*vec4(position,1.0); mv.xyz+=normalize(normalMatrix*normal)*0.0032; mv.z-=0.0042; gl_Position=projectionMatrix*mv; }',
-  fragmentShader: 'void main(){ gl_FragColor=vec4(0.16,0.07,0.08,1.0); }'
+const soft = new THREE.MeshLambertMaterial({ vertexColors: true });
+// Cel shading: one lit tone, one tinted shadow, a thin cool rim. Lamps ride with the camera.
+const cel = new THREE.ShaderMaterial({
+  vertexColors: true,
+  vertexShader: 'varying vec3 vN, vC; void main(){ vN=normalMatrix*normal; vC=color.rgb; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+  fragmentShader: `varying vec3 vN, vC;
+    void main(){
+      vec3 n = normalize(vN);
+      float lit = smoothstep(0.08, 0.17, dot(n, normalize(vec3(-0.45, 0.50, 0.74))));
+      vec3 c = mix(vC * vec3(0.72, 0.53, 0.64), vC, lit);
+      c += smoothstep(0.66, 0.72, 1.0 - n.z) * step(0.25, n.x) * (vC * 0.35 + 0.03) * vec3(0.8, 0.9, 1.2);
+      gl_FragColor = vec4(c, 1.0);
+      #include <colorspace_fragment>
+    }`
 });
+const flat = new THREE.MeshBasicMaterial({ vertexColors: true });
+const clayMat = new THREE.MeshStandardMaterial({ color: '#b9a99c', roughness: 0.85 });
+const ink = (width, colour) => new THREE.ShaderMaterial({
+  side: THREE.BackSide,
+  uniforms: { width: { value: width }, colour: { value: new THREE.Color(colour) } },
+  vertexShader: 'uniform float width; void main(){ vec4 mv=modelViewMatrix*vec4(position,1.0); mv.xyz+=normalize(normalMatrix*normal)*width; mv.z-=width+0.001; gl_Position=projectionMatrix*mv; }',
+  fragmentShader: 'uniform vec3 colour; void main(){ gl_FragColor=vec4(colour,1.0); \n#include <colorspace_fragment>\n }'
+});
+const skinInk = ink(0.0017, '#8a3c34'), hairInk = ink(0.0022, '#451418'), inkLine = ink(0.0024, '#2a1622');
+// eyes, lashes and brows are drawn, so they take no light
+const look = m => /^(eye|lash|brow)/.test(m.name) ? flat : cel;
 const meshes = [], outlines = [];
 let ready = false;
 new GLTFLoader().load('./character.glb', gltf => {
   gltf.scene.traverse(o => { if (o.isMesh) meshes.push(o); });
   for (const m of meshes) {
-    m.material = m.name.startsWith('glint') ? glint : painted;
-    if (/^(head|hair|jacket|top|trousers|left|right)/.test(m.name)) {
-      const h = new THREE.Mesh(m.geometry, lineMat); h.visible = false; m.add(h); outlines.push(h);
+    m.material = look(m);
+    const line = /^(head|left_arm|right_arm)/.test(m.name) ? skinInk : /^hair/.test(m.name) ? hairInk
+      : /^(jacket|top|trousers|left_shoe|right_shoe|clip)/.test(m.name) ? inkLine : null;
+    if (line) {
+      const h = new THREE.Mesh(m.geometry, line); m.add(h); outlines.push(h);
     }
   }
   scene.add(gltf.scene);
@@ -91,13 +112,16 @@ function setView(n) {
 }
 document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
 function toggle(id, fn) {
-  const b = document.getElementById(id); let on = false;
+  const b = document.getElementById(id); let on = b.getAttribute('aria-pressed') === 'true';
   b.addEventListener('click', () => { on = !on; b.setAttribute('aria-pressed', on); fn(on); });
 }
-toggle('clay', on => meshes.forEach(m => { if (!m.name.startsWith('glint')) m.material = on ? clayMat : painted; }));
+let clay = false, smooth = false;
+const dress = () => meshes.forEach(m => { m.material = clay ? clayMat : smooth ? (look(m) === flat ? flat : soft) : look(m); });
+toggle('clay', on => { clay = on; dress(); });
+toggle('soft', on => { smooth = on; dress(); });
 toggle('line', on => outlines.forEach(o => { o.visible = on; }));
 toggle('spin', on => { spin = on; });
-if (q.has('still')) document.querySelector('.bar').style.display = 'none';
+if (q.has('still')) { document.querySelector('.bar').style.display = 'none'; queueMicrotask(() => dispatchEvent(new Event('resize'))); }
 if (q.has('lines')) setTimeout(() => document.getElementById('line').click(), 1500);
 if (q.has('clay')) setTimeout(() => document.getElementById('clay').click(), 1500);
 
@@ -116,7 +140,9 @@ el.addEventListener('wheel', e => { e.preventDefault(); goal.dist = Math.min(11,
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight);
-  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  camera.aspect = innerWidth / innerHeight;
+  // lift the picture clear of the buttons
+  camera.setViewOffset(innerWidth, innerHeight, 0, document.querySelector('.bar').offsetHeight * 0.45, innerWidth, innerHeight);
 }
 addEventListener('resize', resize); resize();
 
